@@ -1,0 +1,85 @@
+ogvm lab kernel: present virtio NICs as DSA switch ports
+
+A virtio NIC whose transport has ogvm,phys-port-name reports that port
+name and the "dsa" device type, as the CM8100-10G switch ports do, so the
+stock udev rules name it net1 (p10) or net2 (p9). Such ports accept the
+appliance's "autoneg on" and autonegotiation restart, which the stock
+network manager otherwise retries forever.
+
+Generated from ogvm's former lab-kernel/patch.sh; applies with fuzz 0.
+
+--- a/drivers/net/virtio_net.c
++++ b/drivers/net/virtio_net.c
+@@ -23,6 +23,20 @@
+ #include <net/xdp.h>
+ #include <net/net_failover.h>
+ #include <net/netdev_rx_queue.h>
++#include <linux/of.h>
++
++/* ogvm lab kernel: let the device tree present this NIC as a DSA switch port. */
++static const struct device_type ogvm_lab_dsa_type = { .name = "dsa" };
++
++static const char *ogvm_lab_port_name(struct virtio_device *vdev)
++{
++	const char *name;
++
++	if (!vdev->dev.parent ||
++	    of_property_read_string(vdev->dev.parent->of_node, "ogvm,phys-port-name", &name))
++		return NULL;
++	return name;
++}
+ 
+ static int napi_weight = NAPI_POLL_WEIGHT;
+ module_param(napi_weight, int, 0444);
+@@ -3289,6 +3303,9 @@
+ {
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 
++	if (ogvm_lab_port_name(vi->vdev) && cmd->base.autoneg == AUTONEG_ENABLE)
++		return 0;
++
+ 	return ethtool_virtdev_set_link_ksettings(dev, cmd,
+ 						  &vi->speed, &vi->duplex);
+ }
+@@ -3669,11 +3686,20 @@
+ 	return rc;
+ }
+ 
++/* The appliance enables and restarts autonegotiation on switch ports. */
++static int ogvm_lab_nway_reset(struct net_device *dev)
++{
++	struct virtnet_info *vi = netdev_priv(dev);
++
++	return ogvm_lab_port_name(vi->vdev) ? 0 : -EOPNOTSUPP;
++}
++
+ static const struct ethtool_ops virtnet_ethtool_ops = {
+ 	.supported_coalesce_params = ETHTOOL_COALESCE_MAX_FRAMES |
+ 		ETHTOOL_COALESCE_USECS,
+ 	.get_drvinfo = virtnet_get_drvinfo,
+ 	.get_link = ethtool_op_get_link,
++	.nway_reset = ogvm_lab_nway_reset,
+ 	.get_ringparam = virtnet_get_ringparam,
+ 	.set_ringparam = virtnet_set_ringparam,
+ 	.get_strings = virtnet_get_strings,
+@@ -3909,6 +3935,11 @@
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 	int ret;
+ 
++	if (ogvm_lab_port_name(vi->vdev)) {
++		ret = snprintf(buf, len, "%s", ogvm_lab_port_name(vi->vdev));
++		return ret >= len ? -EOPNOTSUPP : 0;
++	}
++
+ 	if (!virtio_has_feature(vi->vdev, VIRTIO_NET_F_STANDBY))
+ 		return -EOPNOTSUPP;
+ 
+@@ -4455,6 +4486,8 @@
+ 
+ 	dev->ethtool_ops = &virtnet_ethtool_ops;
+ 	SET_NETDEV_DEV(dev, &vdev->dev);
++	if (ogvm_lab_port_name(vdev))
++		SET_NETDEV_DEVTYPE(dev, &ogvm_lab_dsa_type);
+ 
+ 	/* Do we support "hardware" checksums? */
+ 	if (virtio_has_feature(vdev, VIRTIO_NET_F_CSUM)) {

@@ -1,0 +1,152 @@
+# ogvm-kernels
+
+Prebuilt **CM8100 lab kernels** for ogvm.
+
+The signed stock CM81xx kernel only supports Marvell Armada hardware, which
+QEMU does not model. ogvm therefore boots a CM8100 VM with a *lab kernel*: upstream
+Linux at the stock kernel's version, configured from the stock kernel's own
+configuration, plus the following changes:
+
+- every module is built in;
+- the QEMU `virt` drivers are added;
+- `NR_CPUS=8`;
+- `ARM_PAN` is disabled;
+- the small patches in [`patches/`](patches) are applied.
+
+Everything else, including the stock initramfs and root filesystem, is the
+signed firmware.
+
+ogvm downloads the kernel it needs from this repository's releases, checks it
+against a SHA256 pinned in ogvm, and caches it at
+`$XDG_DATA_HOME/ogvm/lab-kernels/cm8100/<release>/zImage`. The firmware itself is
+never here: Opengear bundles are behind a login and must be downloaded manually.
+
+| Stock kernel | Firmware   | Upstream tarball       |
+|--------------|------------|------------------------|
+| `6.6.84-og`  | 25.11.9    | `linux-6.6.84.tar.xz`  |
+| `6.18.33-og` | 26.11.0    | `linux-6.18.33.tar.xz` |
+
+## Layout
+
+| Path | Contents |
+|------|----------|
+| `configs/<release>.config` | Stock kernel configuration, extracted from a signed bundle. |
+| `configs/<release>.meta` | Upstream version and tarball SHA256, plus the firmware versions and kernel.img digests the configuration came from. |
+| `patches/all/`, `patches/<X.Y>/` | Lab-kernel patches. They apply in file-name order with fuzz 0. |
+| `scripts/build.sh` | Builds one release from the committed inputs. It runs inside the container. |
+| `scripts/container-build.sh` | Fetches and verifies the tarball, then runs `build.sh` in the pinned toolchain container with no network. |
+| `scripts/import-config.sh` | Maintainer tool: verifies bundles and records their configurations. |
+| `scripts/local-build.sh` | Builds and installs the kernel for a bundle. ogvm's `make lab-kernel` runs it. |
+| `toolchain/Dockerfile` | The pinned toolchain. |
+| `expected.sha256` | The zImage each release must reproduce. CI fails on any difference. |
+| `COPYING` | GPL-2.0, the license of everything here. |
+
+## Patches
+
+The patches are a conversion of ogvm's former `lab-kernel/patch.sh` awk edits:
+
+- `ogvm,bus-id` lets the device tree name a platform device.
+- `ogvm,phys-port-name` lets a virtio NIC present itself as a DSA switch port.
+- `ogvm,disk-name` lets the device tree name a virtio disk, such as `mmcblk0`.
+- TLB maintenance uses IPIs instead of broadcast operations.
+
+Each patch header explains why. The TLB patch applies to both 6.6 and 6.18. The
+other three need separate 6.6 and 6.18 variants: `of_device_make_bus_id` moved
+from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
+in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
+added code is identical.
+
+The conversion is exact. Applying `patch.sh` and applying these patches to the
+same 6.6.84 and 6.18.33 trees gives identical results (`diff -r` is empty).
+
+## Reproducible builds
+
+A zImage is a function of the committed inputs only. Inputs:
+
+- The kernel.org tarball, checked against `upstream_sha256` in the metadata.
+- The patches and the stock configuration.
+- The toolchain:
+  - an Ubuntu 24.04 base image pinned by digest;
+  - all packages from one dated `snapshot.ubuntu.com` snapshot, including
+    `arm-linux-gnueabihf-gcc` 13.3.0 and its GCC plugin headers. The image
+    records the package versions in `/etc/ogvm-kernels-toolchain.txt`.
+
+Fixed settings:
+
+- `KBUILD_BUILD_TIMESTAMP`, `KBUILD_BUILD_USER`, `KBUILD_BUILD_HOST` and
+  `KBUILD_BUILD_VERSION`;
+- `LC_ALL=C`, `TZ=UTC` and `umask 022`.
+
+The stock configurations enable no module signing, randomized structure layout
+or latent-entropy plugin, so nothing random is built in. Two independent local
+builds of each release, with a cold toolchain image rebuilt from scratch for
+the second, produced byte-identical zImages. CI then checks every build against
+`expected.sha256`.
+
+```bash
+scripts/container-build.sh 6.18.33-og out/6.18.33-og   # needs docker or podman
+sha256sum out/6.18.33-og/zImage                        # matches expected.sha256
+```
+
+## Releases
+
+CI (`.github/workflows/build.yml`) builds every release in `configs/` on each
+push. Pushing a `v*` tag publishes a GitHub release with these assets:
+
+- `cm8100-<release>.zImage` and `cm8100-<release>.config` (the final kernel
+  configuration);
+- `SHA256SUMS`;
+- the corresponding source:
+  - `ogvm-kernels-<tag>-source.tar.gz`: patches, configurations, build scripts
+    and toolchain definition;
+  - `linux-<version>.tar.xz`: each upstream tarball, checked against
+    `upstream_sha256` in `configs/*.meta`;
+  - `toolchain-packages.txt`: the exact Ubuntu package versions of the
+    toolchain image that built the kernels.
+
+ogvm pins one tag, each asset's SHA256 and the commit behind it in
+`internal/labkernelrelease/manifest.txt`.
+
+## Supporting new firmware
+
+1. Download the bundle from the Opengear portal. Never commit it.
+2. Run `scripts/import-config.sh CM81xx-<version>-production-signed.raucb`.
+   - It verifies the bundle the way `ogvm create` does: the pinned signer,
+     RAUC, and kernel.img against the signed manifest.
+   - It writes `configs/<release>.config` and `.meta`, recording the firmware
+     version and kernel.img digest.
+   - If the firmware reuses an already recorded kernel release, its
+     configuration must be identical; only the firmware is added to the
+     metadata.
+3. If the release is a new upstream series, add `patches/<X.Y>/` variants that
+   apply with fuzz 0.
+4. Build twice and check that the hashes match:
+   `scripts/container-build.sh <release> out/a` and `out/b`.
+5. Add the hash to `expected.sha256`.
+6. Commit, push, tag `vN`, then update ogvm's manifest.
+
+## Building for one bundle
+
+`scripts/local-build.sh BUNDLE.raucb` verifies the bundle and builds in the
+same container. It then installs the kernel into ogvm's cache, but never
+replaces an installed kernel.
+
+If the bundle's configuration is already recorded, the result is bit-identical
+to the published kernel. Otherwise the script builds from the bundle's own
+configuration; this needs patches for the kernel's series.
+
+ogvm's `make lab-kernel BUNDLE=...` runs this script from a checkout of the
+commit that ogvm pins, or from `OGVM_KERNELS_DIR`.
+
+Requirements:
+
+- docker or podman;
+- RAUC, OpenSSL, `unsquashfs`, `flock` and curl.
+
+## License
+
+This repository is licensed under the GNU General Public License, version 2
+only (GPL-2.0-only); see [COPYING](COPYING). The patches modify Linux and,
+like the published kernels, are under the same license. Each release carries
+the complete corresponding source of its kernels: the source archive and the
+upstream Linux tarballs.

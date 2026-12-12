@@ -1,0 +1,24 @@
+ogvm lab kernel: name platform devices from the device tree
+
+A device tree node can name its platform device (ogvm,bus-id), so QEMU
+virtio-mmio transports appear at the Armada Ethernet sysfs paths that the
+stock udev rules match (net3/net4 and the sw0 switch uplink).
+
+Generated from ogvm's former lab-kernel/patch.sh; applies with fuzz 0.
+
+--- a/drivers/of/device.c
++++ b/drivers/of/device.c
+@@ -287,6 +287,13 @@
+ 	const __be32 *reg;
+ 	u64 addr;
+ 	u32 mask;
++	const char *lab_id;
++
++	/* ogvm lab kernel: let the device tree name the platform device. */
++	if (!of_property_read_string(node, "ogvm,bus-id", &lab_id)) {
++		dev_set_name(dev, "%s", lab_id);
++		return;
++	}
+ 
+ 	/* Construct the name, using parent nodes if necessary to ensure uniqueness */
+ 	while (node->parent) {

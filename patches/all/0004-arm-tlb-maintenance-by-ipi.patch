@@ -1,0 +1,49 @@
+ogvm lab kernel: TLB maintenance by IPI instead of broadcast
+
+QEMU's multi-threaded TCG stops every vCPU for each inner-shareable
+(broadcast) TLB invalidation. Linux's own path for CPUs without broadcast
+maintenance instead sends an IPI to the CPUs that ran the address space, and
+each one flushes locally, which QEMU does cheaply. The per-CPU range flushes
+in tlb-v7.S that the IPIs run still use shareable operations on SMP kernels;
+make them local.
+
+Generated from ogvm's former lab-kernel/patch.sh; applies with fuzz 0.
+
+--- a/arch/arm/include/asm/smp_plat.h
++++ b/arch/arm/include/asm/smp_plat.h
+@@ -50,7 +50,8 @@
+ 	if (!is_smp())
+ 		return 0;
+ 
+-	return ((read_cpuid_ext(CPUID_EXT_MMFR3) >> 12) & 0xf) < 2;
++	/* ogvm lab kernel: QEMU TCG stops all vCPUs for broadcast TLB ops. */
++	return 1;
+ }
+ #endif
+ 
+--- a/arch/arm/mm/tlb-v7.S
++++ b/arch/arm/mm/tlb-v7.S
+@@ -46,9 +46,9 @@
+ 	mov	r1, r1, lsl #PAGE_SHIFT
+ 1:
+ #ifdef CONFIG_ARM_ERRATA_720789
+-	ALT_SMP(mcr	p15, 0, r0, c8, c3, 3)	@ TLB invalidate U MVA all ASID (shareable)
++	ALT_SMP(mcr	p15, 0, r0, c8, c7, 3)	@ TLB invalidate U MVA all ASID (local: ogvm lab kernel)
+ #else
+-	ALT_SMP(mcr	p15, 0, r0, c8, c3, 1)	@ TLB invalidate U MVA (shareable)
++	ALT_SMP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA (local: ogvm lab kernel)
+ #endif
+ 	ALT_UP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA
+ 
+@@ -75,9 +75,9 @@
+ 	mov	r1, r1, lsl #PAGE_SHIFT
+ 1:
+ #ifdef CONFIG_ARM_ERRATA_720789
+-	ALT_SMP(mcr	p15, 0, r0, c8, c3, 3)	@ TLB invalidate U MVA all ASID (shareable)
++	ALT_SMP(mcr	p15, 0, r0, c8, c7, 3)	@ TLB invalidate U MVA all ASID (local: ogvm lab kernel)
+ #else
+-	ALT_SMP(mcr	p15, 0, r0, c8, c3, 1)	@ TLB invalidate U MVA (shareable)
++	ALT_SMP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA (local: ogvm lab kernel)
+ #endif
+ 	ALT_UP(mcr	p15, 0, r0, c8, c7, 1)	@ TLB invalidate U MVA
+ 	add	r0, r0, #PAGE_SZ

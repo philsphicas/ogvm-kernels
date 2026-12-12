@@ -1,0 +1,33 @@
+ogvm lab kernel: name virtio disks from the device tree
+
+A virtio disk can be named by the device tree (ogvm,disk-name), so it can
+be mmcblk0, which the stock initramfs and udev rules require. QEMU's SD card
+emulation performs synchronous I/O under its global lock, which starves every
+vCPU.
+
+Generated from ogvm's former lab-kernel/patch.sh; applies with fuzz 0.
+
+--- a/drivers/block/virtio_blk.c
++++ b/drivers/block/virtio_blk.c
+@@ -9,6 +9,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/virtio.h>
+ #include <linux/virtio_blk.h>
++#include <linux/of.h>
+ #include <linux/scatterlist.h>
+ #include <linux/string_helpers.h>
+ #include <linux/idr.h>
+@@ -1387,6 +1388,13 @@
+ 	q = vblk->disk->queue;
+ 
+ 	virtblk_name_format("vd", index, vblk->disk->disk_name, DISK_NAME_LEN);
++	/* ogvm lab kernel: let the device tree name the disk (mmcblk0). */
++	if (vdev->dev.parent) {
++		const char *lab_name;
++
++		if (!of_property_read_string(vdev->dev.parent->of_node, "ogvm,disk-name", &lab_name))
++			strscpy(vblk->disk->disk_name, lab_name, DISK_NAME_LEN);
++	}
+ 
+ 	vblk->disk->major = major;
+ 	vblk->disk->first_minor = index_to_minor(index);
