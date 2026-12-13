@@ -44,21 +44,35 @@ family). The firmware itself is never here: Opengear bundles are behind a login 
 
 ## Patches
 
-The patches are a conversion of ogvm's former `lab-kernel/patch.sh` awk edits:
+The first four patches are a conversion of ogvm's former `lab-kernel/patch.sh`
+awk edits:
 
 - `ogvm,bus-id` lets the device tree name a platform device.
 - `ogvm,phys-port-name` lets a virtio NIC present itself as a DSA switch port.
 - `ogvm,disk-name` lets the device tree name a virtio disk, such as `mmcblk0`.
 - TLB maintenance uses IPIs instead of broadcast operations.
 
+The conversion is exact. Applying `patch.sh` and applying these patches to the
+same 6.6.84 and 6.18.33 trees gives identical results (`diff -r` is empty).
+
+A fifth patch (`0005`, since v2) lets a virtio NIC present itself as the
+CM8100's `mvneta` copper ports (`net3`/`net4`), whose link speeds the firmware
+derives from the driver name and ethtool's link modes:
+
+- `ogvm,driver-name` sets the driver name that ethtool, and so udev's
+  `ID_NET_DRIVER`, reports.
+- `ogvm,copper-phy` reports a twisted-pair port with 10/100 Mb/s half and full
+  duplex, 1000 Mb/s full duplex and autonegotiation, as the hardware's ports
+  do, and accepts the ethtool settings the firmware applies for each
+  `link_speed`. Only the reported settings change; traffic is not limited.
+
+These are ethtool operations only; the data path is unchanged.
+
 Each patch header explains why. The TLB patch applies to both 6.6 and 6.18. The
-other three need separate 6.6 and 6.18 variants: `of_device_make_bus_id` moved
+others need separate 6.6 and 6.18 variants: `of_device_make_bus_id` moved
 from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
 in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
 added code is identical.
-
-The conversion is exact. Applying `patch.sh` and applying these patches to the
-same 6.6.84 and 6.18.33 trees gives identical results (`diff -r` is empty).
 
 ## Reproducible builds
 
@@ -106,7 +120,9 @@ push. Pushing a `v*` tag publishes a GitHub release with these assets:
     toolchain image that built the kernels.
 
 ogvm pins one tag, each asset's SHA256 and the commit behind it in
-`internal/kernelrelease/manifest.txt`.
+`internal/kernelrelease/manifest.txt`. It lists the kernels of earlier tags
+as `superseded`: instances that pinned one keep booting it, while new
+instances use the pinned tag's kernel.
 
 ## Supporting new firmware
 
@@ -126,7 +142,8 @@ ogvm pins one tag, each asset's SHA256 and the commit behind it in
 4. Build twice and check that the hashes match:
    `scripts/container-build.sh <release> out/a` and `out/b`.
 5. Add the hash to `expected.sha256`.
-6. Commit, push, tag `vN`, then update ogvm's manifest.
+6. Commit, push, tag `vN`, then update ogvm's manifest, adding the replaced
+   kernels' hashes as `superseded` lines.
 
 ## Building for one bundle
 

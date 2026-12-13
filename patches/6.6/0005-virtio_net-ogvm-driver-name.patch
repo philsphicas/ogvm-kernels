@@ -1,0 +1,220 @@
+ogvm kernel: present virtio NICs as another driver's copper ports
+
+On the CM8100-10G, net3 and net4 are mvneta ports with 10/100/1000BASE-T
+PHYs. The firmware's hardware enumeration takes a port's link speeds from
+its driver (udev's ID_NET_DRIVER, which comes from ethtool's driver name):
+for mvneta, igb and a few others, "auto" plus each NNNbaseT mode that ethtool
+reports; for any other driver, including virtio_net, only "none". A real
+unit's configuration, which sets link_speed "auto", then does not import.
+
+A virtio NIC whose transport has ogvm,driver-name reports that driver name.
+One with ogvm,copper-phy reports the link modes of those ports: twisted
+pair, 10 and 100 Mb/s half and full duplex, 1000 Mb/s full duplex and
+autonegotiation, with a link partner that advertises them all. It accepts
+autonegotiation with a subset of those modes, a forced speed and duplex
+among them, and autonegotiation restart, as the appliance applies its
+link_speed setting with ethtool. Only the reported settings change; traffic
+is not limited.
+--- a/drivers/net/virtio_net.c
++++ b/drivers/net/virtio_net.c
+@@ -24,6 +24,7 @@
+ #include <net/net_failover.h>
+ #include <net/netdev_rx_queue.h>
+ #include <linux/of.h>
++#include <linux/linkmode.h>
+ 
+ /* ogvm lab kernel: let the device tree present this NIC as a DSA switch port. */
+ static const struct device_type ogvm_lab_dsa_type = { .name = "dsa" };
+@@ -38,6 +39,24 @@
+ 	return name;
+ }
+ 
++/* ogvm kernel: the driver name ethtool reports, and so udev's ID_NET_DRIVER. */
++static const char *ogvm_driver_name(struct virtio_device *vdev)
++{
++	const char *name;
++
++	if (!vdev->dev.parent ||
++	    of_property_read_string(vdev->dev.parent->of_node, "ogvm,driver-name", &name))
++		return NULL;
++	return name;
++}
++
++/* ogvm kernel: present a 10/100/1000BASE-T port with autonegotiation. */
++static bool ogvm_copper_phy(struct virtio_device *vdev)
++{
++	return vdev->dev.parent &&
++	       of_property_read_bool(vdev->dev.parent->of_node, "ogvm,copper-phy");
++}
++
+ static int napi_weight = NAPI_POLL_WEIGHT;
+ module_param(napi_weight, int, 0444);
+ 
+@@ -319,6 +338,12 @@
+ 	u8 duplex;
+ 	u32 speed;
+ 
++	/* ogvm,copper-phy settings */
++	bool ogvm_autoneg;
++	u8 ogvm_duplex;
++	u32 ogvm_speed;
++	__ETHTOOL_DECLARE_LINK_MODE_MASK(ogvm_advertising);
++
+ 	/* Interrupt coalescing settings */
+ 	struct virtnet_interrupt_coalesce intr_coal_tx;
+ 	struct virtnet_interrupt_coalesce intr_coal_rx;
+@@ -3164,7 +3189,7 @@
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 	struct virtio_device *vdev = vi->vdev;
+ 
+-	strscpy(info->driver, KBUILD_MODNAME, sizeof(info->driver));
++	strscpy(info->driver, ogvm_driver_name(vdev) ?: KBUILD_MODNAME, sizeof(info->driver));
+ 	strscpy(info->version, VIRTNET_DRIVER_VERSION, sizeof(info->version));
+ 	strscpy(info->bus_info, virtio_bus_name(vdev), sizeof(info->bus_info));
+ 
+@@ -3298,11 +3323,109 @@
+ 	channels->other_count = 0;
+ }
+ 
++/* The speed modes of an ogvm,copper-phy port, as the CM8100's mvneta ports
++ * report them, fastest first.
++ */
++static const struct {
++	int bit;
++	u32 speed;
++	u8 duplex;
++} ogvm_copper_modes[] = {
++	{ ETHTOOL_LINK_MODE_1000baseT_Full_BIT, SPEED_1000, DUPLEX_FULL },
++	{ ETHTOOL_LINK_MODE_100baseT_Full_BIT, SPEED_100, DUPLEX_FULL },
++	{ ETHTOOL_LINK_MODE_100baseT_Half_BIT, SPEED_100, DUPLEX_HALF },
++	{ ETHTOOL_LINK_MODE_10baseT_Full_BIT, SPEED_10, DUPLEX_FULL },
++	{ ETHTOOL_LINK_MODE_10baseT_Half_BIT, SPEED_10, DUPLEX_HALF },
++};
++
++static void ogvm_copper_supported(unsigned long *modes)
++{
++	int i;
++
++	linkmode_zero(modes);
++	for (i = 0; i < ARRAY_SIZE(ogvm_copper_modes); i++)
++		linkmode_set_bit(ogvm_copper_modes[i].bit, modes);
++	linkmode_set_bit(ETHTOOL_LINK_MODE_Autoneg_BIT, modes);
++	linkmode_set_bit(ETHTOOL_LINK_MODE_TP_BIT, modes);
++	linkmode_set_bit(ETHTOOL_LINK_MODE_MII_BIT, modes);
++	linkmode_set_bit(ETHTOOL_LINK_MODE_FIBRE_BIT, modes);
++	linkmode_set_bit(ETHTOOL_LINK_MODE_Pause_BIT, modes);
++}
++
++/* Autonegotiation advertises a subset of the supported modes with at least
++ * one speed. A forced speed and duplex must be one of the supported modes.
++ * Only the reported settings change; traffic is not limited.
++ */
++static int ogvm_copper_set(struct virtnet_info *vi,
++			   const struct ethtool_link_ksettings *cmd)
++{
++	__ETHTOOL_DECLARE_LINK_MODE_MASK(supported);
++	int i;
++
++	ogvm_copper_supported(supported);
++	for (i = 0; i < ARRAY_SIZE(ogvm_copper_modes); i++) {
++		if (cmd->base.autoneg == AUTONEG_ENABLE ?
++		    linkmode_test_bit(ogvm_copper_modes[i].bit, cmd->link_modes.advertising) :
++		    cmd->base.speed == ogvm_copper_modes[i].speed &&
++		    cmd->base.duplex == ogvm_copper_modes[i].duplex)
++			break;
++	}
++	if (i == ARRAY_SIZE(ogvm_copper_modes))
++		return -EINVAL;
++	if (cmd->base.autoneg == AUTONEG_ENABLE) {
++		if (!linkmode_subset(cmd->link_modes.advertising, supported))
++			return -EINVAL;
++		linkmode_copy(vi->ogvm_advertising, cmd->link_modes.advertising);
++	} else {
++		vi->ogvm_speed = cmd->base.speed;
++		vi->ogvm_duplex = cmd->base.duplex;
++	}
++	vi->ogvm_autoneg = cmd->base.autoneg == AUTONEG_ENABLE;
++	return 0;
++}
++
++/* With autonegotiation, the link partner advertises every supported mode and
++ * the link runs at the fastest one this port advertises.
++ */
++static void ogvm_copper_get(struct net_device *dev, struct virtnet_info *vi,
++			    struct ethtool_link_ksettings *cmd)
++{
++	int i;
++
++	ogvm_copper_supported(cmd->link_modes.supported);
++	linkmode_copy(cmd->link_modes.advertising, vi->ogvm_advertising);
++	cmd->base.port = PORT_TP;
++	cmd->base.autoneg = vi->ogvm_autoneg ? AUTONEG_ENABLE : AUTONEG_DISABLE;
++	cmd->base.speed = SPEED_UNKNOWN;
++	cmd->base.duplex = DUPLEX_UNKNOWN;
++	if (!netif_carrier_ok(dev))
++		return;
++	if (!vi->ogvm_autoneg) {
++		cmd->base.speed = vi->ogvm_speed;
++		cmd->base.duplex = vi->ogvm_duplex;
++		return;
++	}
++	ogvm_copper_supported(cmd->link_modes.lp_advertising);
++	linkmode_clear_bit(ETHTOOL_LINK_MODE_TP_BIT, cmd->link_modes.lp_advertising);
++	linkmode_clear_bit(ETHTOOL_LINK_MODE_MII_BIT, cmd->link_modes.lp_advertising);
++	linkmode_clear_bit(ETHTOOL_LINK_MODE_FIBRE_BIT, cmd->link_modes.lp_advertising);
++	for (i = 0; i < ARRAY_SIZE(ogvm_copper_modes); i++) {
++		if (linkmode_test_bit(ogvm_copper_modes[i].bit, vi->ogvm_advertising)) {
++			cmd->base.speed = ogvm_copper_modes[i].speed;
++			cmd->base.duplex = ogvm_copper_modes[i].duplex;
++			return;
++		}
++	}
++}
++
+ static int virtnet_set_link_ksettings(struct net_device *dev,
+ 				      const struct ethtool_link_ksettings *cmd)
+ {
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 
++	if (ogvm_copper_phy(vi->vdev))
++		return ogvm_copper_set(vi, cmd);
++
+ 	if (ogvm_lab_port_name(vi->vdev) && cmd->base.autoneg == AUTONEG_ENABLE)
+ 		return 0;
+ 
+@@ -3315,6 +3438,11 @@
+ {
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 
++	if (ogvm_copper_phy(vi->vdev)) {
++		ogvm_copper_get(dev, vi, cmd);
++		return 0;
++	}
++
+ 	cmd->base.speed = vi->speed;
+ 	cmd->base.duplex = vi->duplex;
+ 	cmd->base.port = PORT_OTHER;
+@@ -3564,6 +3692,8 @@
+ 
+ 	vi->speed = SPEED_UNKNOWN;
+ 	vi->duplex = DUPLEX_UNKNOWN;
++	vi->ogvm_autoneg = true;
++	ogvm_copper_supported(vi->ogvm_advertising);
+ }
+ 
+ static void virtnet_update_settings(struct virtnet_info *vi)
+@@ -3686,12 +3816,12 @@
+ 	return rc;
+ }
+ 
+-/* The appliance enables and restarts autonegotiation on switch ports. */
++/* The appliance enables and restarts autonegotiation on switch and copper ports. */
+ static int ogvm_lab_nway_reset(struct net_device *dev)
+ {
+ 	struct virtnet_info *vi = netdev_priv(dev);
+ 
+-	return ogvm_lab_port_name(vi->vdev) ? 0 : -EOPNOTSUPP;
++	return ogvm_lab_port_name(vi->vdev) || ogvm_copper_phy(vi->vdev) ? 0 : -EOPNOTSUPP;
+ }
+ 
+ static const struct ethtool_ops virtnet_ethtool_ops = {
