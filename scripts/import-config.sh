@@ -4,7 +4,7 @@
 #
 #   scripts/import-config.sh CM81xx-25.11.9-production-signed.raucb [...]
 #
-# Each bundle is verified locally (pinned signer, RAUC, signed kernel digest),
+# Each bundle is verified locally (pinned signer, bundle signature, signed kernel digest),
 # then the stock kernel's embedded configuration is written to
 # configs/<release>.config and its provenance to configs/<release>.meta.
 # Bundles stay local: they are behind Opengear's login and must never be

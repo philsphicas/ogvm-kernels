@@ -14,7 +14,7 @@ max_bundle=$((512 * 1024 * 1024)) # maxBundleBytes in ogvm's bundle_cert.go
 verify_bundle() {
 	local bundle=$1 work=$2
 	local tool
-	for tool in rauc openssl unsquashfs sha256sum grep zcat od; do
+	for tool in openssl unsquashfs sha256sum grep zcat od head; do
 		command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; return 1; }
 	done
 	# The independently established signer pin, as in `ogvm create` (om2200SignerPin
@@ -25,8 +25,8 @@ verify_bundle() {
 	[[ $signer_pin =~ ^[0-9a-f]{64}$ ]] || { echo "OGVM_SIGNER_SHA256 must be 64 hex digits" >&2; return 1; }
 	[ -f "$bundle" ] || { echo "bundle not found: $bundle" >&2; return 1; }
 
-	# Everything below reads a private snapshot that RAUC has verified against
-	# the pinned signer. The snapshot is copied from one open descriptor that must
+	# Everything below reads a private snapshot whose signature has been
+	# verified against the pinned signer. The snapshot is copied from one open descriptor that must
 	# be a regular file, with the same size bound as `ogvm create`, so a FIFO or
 	# growing file cannot hang or fill it.
 	exec 8<"$bundle"
@@ -38,8 +38,15 @@ verify_bundle() {
 	[ "$size" -gt 0 ] && [ "$size" -le "$max_bundle" ] || { echo "bundle exceeds the supported size" >&2; return 1; }
 	chmod 0444 "$work/bundle.raucb"
 	cms_size=$(tail -c 8 "$work/bundle.raucb" | od -An -tu8 --endian=big | tr -d ' ')
-	[[ $cms_size =~ ^[0-9]+$ ]] && [ "$cms_size" -gt 0 ] && [ "$cms_size" -le 1048576 ] && [ "$cms_size" -lt "$size" ] ||
+	# 64 KiB is RAUC's limit on a bundle signature.
+	[[ $cms_size =~ ^[0-9]+$ ]] && [ "$cms_size" -gt 0 ] && [ "$cms_size" -le 65536 ] && [ "$cms_size" -lt "$((size - 8))" ] ||
 		{ echo "bundle has no valid signature trailer" >&2; return 1; }
+	local payload=$((size - 8 - cms_size)) used
+	# The SquashFS image (bytes_used, at offset 40) must lie within the signed
+	# payload, so unsquashfs reads only signed bytes.
+	[ "$(head -c 4 "$work/bundle.raucb")" = hsqs ] || { echo "bundle is not a plain SquashFS RAUC bundle" >&2; return 1; }
+	used=$(od -An -tu8 -j 40 -N 8 --endian=little "$work/bundle.raucb" | tr -d ' ')
+	[[ $used =~ ^[0-9]+$ ]] && [ "$used" -le "$payload" ] || { echo "SquashFS image extends beyond the signed payload" >&2; return 1; }
 	tail -c "$((cms_size + 8))" "$work/bundle.raucb" | head -c "$cms_size" >"$work/bundle.cms"
 	rm -f "$work"/signer-*.pem
 	openssl pkcs7 -inform DER -in "$work/bundle.cms" -print_certs 2>/dev/null |
@@ -51,8 +58,18 @@ verify_bundle() {
 		[ "$der" = "$signer_pin" ] && { anchor=$cert; break; }
 	done
 	[ -n "$anchor" ] || { echo "bundle does not carry the pinned signer certificate" >&2; return 1; }
-	rauc --keyring "$anchor" info "$work/bundle.raucb" >/dev/null ||
+	# The verification RAUC performs (OpenSSL's CMS_verify of the detached
+	# signature over the payload, binary, against the pinned certificate as the
+	# only trust anchor, with the default S/MIME signing purpose and the
+	# certificate valid now), and the signer must be the pinned certificate
+	# itself rather than any certificate it could have issued.
+	rm -f "$work/signer.pem"
+	openssl cms -verify -binary -inform DER -in "$work/bundle.cms" -content <(head -c "$payload" "$work/bundle.raucb") \
+		-CAfile "$anchor" -purpose smimesign -signer "$work/signer.pem" -out /dev/null 2>/dev/null ||
 		{ echo "official bundle verification failed" >&2; return 1; }
+	[ "$(grep -c 'BEGIN CERTIFICATE' "$work/signer.pem")" = 1 ] &&
+		[ "$(openssl x509 -in "$work/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)" = "$signer_pin" ] ||
+		{ echo "the bundle is not signed by the pinned certificate itself" >&2; return 1; }
 
 	rm -rf "$work/bundle"
 	unsquashfs -q -no-progress -d "$work/bundle" "$work/bundle.raucb" manifest.raucm kernel.img >/dev/null

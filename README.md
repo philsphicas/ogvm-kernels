@@ -112,7 +112,9 @@ ogvm pins one tag, each asset's SHA256 and the commit behind it in
 1. Download the bundle from the Opengear portal. Never commit it.
 2. Run `scripts/import-config.sh CM81xx-<version>-production-signed.raucb`.
    - It verifies the bundle the way `ogvm create` does: the pinned signer,
-     RAUC, and kernel.img against the signed manifest.
+     the bundle signature (`openssl cms -verify`, the OpenSSL check RAUC
+     performs, with the signer required to be the pinned certificate), and
+     kernel.img against the signed manifest. RAUC is not needed.
    - It writes `configs/<release>.config` and `.meta`, recording the firmware
      version and kernel.img digest.
    - If the firmware reuses an already recorded kernel release, its
@@ -142,7 +144,7 @@ commit that ogvm pins, or from `OGVM_KERNELS_DIR`.
 Requirements:
 
 - docker or podman;
-- RAUC, OpenSSL, `unsquashfs`, `flock` and curl.
+- OpenSSL, `unsquashfs`, `flock` and curl.
 
 ## License
 
