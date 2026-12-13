@@ -1,9 +1,9 @@
 #!/bin/bash
-# Build the lab kernel for the stock kernel in one official CM81xx bundle and
+# Build the ogvm kernel for the stock kernel in one official CM81xx bundle and
 # install it where `ogvm run` looks for it:
 #   scripts/local-build.sh BUNDLE.raucb
-#   -> $XDG_DATA_HOME/ogvm/lab-kernels/cm8100/<stock release>/zImage
-# ogvm's `make lab-kernel BUNDLE=...` runs this. The bundle is verified as in
+#   -> $XDG_DATA_HOME/ogvm/kernels/cm8100/<stock release>/zImage
+# ogvm's `make kernel BUNDLE=...` runs this. The bundle is verified as in
 # scripts/import-config.sh. When this repository already records the bundle's
 # stock configuration, the build uses the committed inputs and reproduces the
 # published kernel bit for bit; otherwise it builds from the bundle's own
@@ -52,22 +52,33 @@ private_dir() {
 	(( (8#$(stat -c %a "$dir")) & 8#022 )) && { echo "writable by group or others: $dir" >&2; exit 1; }
 	return 0
 }
-target="$data/ogvm/lab-kernels/cm8100/$release"
+# The cache is per firmware family: ogvm/kernels/<family>/<release>.
+family=cm8100
+target="$data/ogvm/kernels/$family/$release"
 [ -d "$data" ] || mkdir -p "$data"
 private_dir "$data/ogvm"
-private_dir "$data/ogvm/lab-kernels"
-private_dir "$data/ogvm/lab-kernels/cm8100"
+private_dir "$data/ogvm/kernels"
+private_dir "$data/ogvm/kernels/$family"
 # Hold a per-release lock from the existence check through publication, so two
 # builds (or a build and an `ogvm run` download) cannot overwrite each other.
 exec 9>"$target.lock"
-flock -n 9 || { echo "another lab-kernel install for $release is running" >&2; exit 1; }
+flock -n 9 || { echo "another ogvm kernel install for $release is running" >&2; exit 1; }
 if [ -e "$target/zImage" ]; then
-	echo "lab kernel already installed: $target/zImage" >&2
-	echo "instances pin the lab kernel they first booted; remove it explicitly to rebuild" >&2
+	echo "ogvm kernel already installed: $target/zImage" >&2
+	echo "instances pin the kernel they first booted; remove it explicitly to rebuild" >&2
+	exit 1
+fi
+# ogvm versions before the rename from "lab kernel" cached kernels under
+# ogvm/lab-kernels. ogvm run copies such a kernel into ogvm/kernels when it
+# needs it, so a build must not shadow it.
+legacy="$data/ogvm/lab-kernels/$family/$release/zImage"
+if [ -e "$legacy" ] || [ -L "$legacy" ]; then
+	echo "an earlier ogvm installed the ogvm kernel for $release: $legacy" >&2
+	echo "ogvm run copies it to $target/zImage; instances pin the kernel they first booted, so remove it explicitly to rebuild" >&2
 	exit 1
 fi
 
-echo "Building lab kernel for stock $release"
+echo "Building the ogvm kernel for stock $release"
 OGVM_KERNELS_CONFIGS=$configs "$repo/scripts/container-build.sh" "$release" "$work/out"
 private_dir "$target"
 cp "$work/out/config" "$target/config"
@@ -76,7 +87,7 @@ cp "$work/out/zImage" "$target/zImage.tmp"
 # publish the same way).
 if ! ln "$target/zImage.tmp" "$target/zImage"; then
 	rm -f "$target/zImage.tmp"
-	echo "a lab kernel for $release was installed during the build; kept it" >&2
+	echo "an ogvm kernel for $release was installed during the build; kept it" >&2
 	exit 1
 fi
 rm -f "$target/zImage.tmp"

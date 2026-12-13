@@ -1,5 +1,5 @@
 #!/bin/bash
-# Apply the lab-kernel patches to an unpacked upstream Linux tree:
+# Apply the ogvm kernel patches to an unpacked upstream Linux tree:
 #   scripts/apply-patches.sh LINUX_SOURCE_DIR UPSTREAM_VERSION
 # Patches in patches/all apply to every supported series; patches/<X.Y> holds
 # the variants whose context differs between series. They are applied in
@@ -11,7 +11,7 @@ src=$1 version=$2
 repo=$(cd "$(dirname "$0")/.." && pwd)
 [[ $version =~ ^([0-9]+\.[0-9]+)\.[0-9]+$ ]] || { echo "invalid upstream version: $version" >&2; exit 1; }
 series=${BASH_REMATCH[1]}
-[ -d "$repo/patches/$series" ] || { echo "no lab-kernel patches for Linux $series" >&2; exit 1; }
+[ -d "$repo/patches/$series" ] || { echo "no ogvm kernel patches for Linux $series" >&2; exit 1; }
 
 mapfile -t patches < <(
 	for p in "$repo/patches/all/"*.patch "$repo/patches/$series/"*.patch; do

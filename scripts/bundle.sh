@@ -7,7 +7,7 @@
 #   bundle_release        stock kernel release (6.6.84-og)
 #   bundle_version        upstream Linux version (6.6.84)
 #   bundle_kernel_sha256  kernel.img digest from the signed manifest
-# The checks are the ones ogvm's `make lab-kernel` and `ogvm create` apply.
+# The checks are the ones ogvm's `make kernel` and `ogvm create` apply.
 
 max_bundle=$((512 * 1024 * 1024)) # maxBundleBytes in ogvm's bundle_cert.go
 

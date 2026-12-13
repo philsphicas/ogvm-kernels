@@ -1,9 +1,9 @@
 # ogvm-kernels
 
-Prebuilt **CM8100 lab kernels** for ogvm.
+Prebuilt **CM8100 ogvm kernels** for ogvm.
 
 The signed stock CM81xx kernel only supports Marvell Armada hardware, which
-QEMU does not model. ogvm therefore boots a CM8100 VM with a *lab kernel*: upstream
+QEMU does not model. ogvm therefore boots a CM8100 VM with the *ogvm kernel*: upstream
 Linux at the stock kernel's version, configured from the stock kernel's own
 configuration, plus the following changes:
 
@@ -18,8 +18,8 @@ signed firmware.
 
 ogvm downloads the kernel it needs from this repository's releases, checks it
 against a SHA256 pinned in ogvm, and caches it at
-`$XDG_DATA_HOME/ogvm/lab-kernels/cm8100/<release>/zImage`. The firmware itself is
-never here: Opengear bundles are behind a login and must be downloaded manually.
+`$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/zImage` (`cm8100` is the firmware
+family). The firmware itself is never here: Opengear bundles are behind a login and must be downloaded manually.
 
 | Stock kernel | Firmware   | Upstream tarball       |
 |--------------|------------|------------------------|
@@ -32,11 +32,11 @@ never here: Opengear bundles are behind a login and must be downloaded manually.
 |------|----------|
 | `configs/<release>.config` | Stock kernel configuration, extracted from a signed bundle. |
 | `configs/<release>.meta` | Upstream version and tarball SHA256, plus the firmware versions and kernel.img digests the configuration came from. |
-| `patches/all/`, `patches/<X.Y>/` | Lab-kernel patches. They apply in file-name order with fuzz 0. |
+| `patches/all/`, `patches/<X.Y>/` | ogvm kernel patches. They apply in file-name order with fuzz 0. |
 | `scripts/build.sh` | Builds one release from the committed inputs. It runs inside the container. |
 | `scripts/container-build.sh` | Fetches and verifies the tarball, then runs `build.sh` in the pinned toolchain container with no network. |
 | `scripts/import-config.sh` | Maintainer tool: verifies bundles and records their configurations. |
-| `scripts/local-build.sh` | Builds and installs the kernel for a bundle. ogvm's `make lab-kernel` runs it. |
+| `scripts/local-build.sh` | Builds and installs the kernel for a bundle. ogvm's `make kernel` runs it. |
 | `toolchain/Dockerfile` | The pinned toolchain. |
 | `expected.sha256` | The zImage each release must reproduce. CI fails on any difference. |
 | `COPYING` | GPL-2.0, the license of everything here. |
@@ -105,7 +105,7 @@ push. Pushing a `v*` tag publishes a GitHub release with these assets:
     toolchain image that built the kernels.
 
 ogvm pins one tag, each asset's SHA256 and the commit behind it in
-`internal/labkernelrelease/manifest.txt`.
+`internal/kernelrelease/manifest.txt`.
 
 ## Supporting new firmware
 
@@ -128,14 +128,17 @@ ogvm pins one tag, each asset's SHA256 and the commit behind it in
 ## Building for one bundle
 
 `scripts/local-build.sh BUNDLE.raucb` verifies the bundle and builds in the
-same container. It then installs the kernel into ogvm's cache, but never
-replaces an installed kernel.
+same container. It then installs the kernel into ogvm's cache,
+`$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/`, but never replaces an
+installed kernel. It also refuses a release that an ogvm version from before
+the rename (when this was the "lab kernel") cached under `ogvm/lab-kernels`:
+ogvm copies that kernel into the new cache when it needs it.
 
 If the bundle's configuration is already recorded, the result is bit-identical
 to the published kernel. Otherwise the script builds from the bundle's own
 configuration; this needs patches for the kernel's series.
 
-ogvm's `make lab-kernel BUNDLE=...` runs this script from a checkout of the
+ogvm's `make kernel BUNDLE=...` runs this script from a checkout of the
 commit that ogvm pins, or from `OGVM_KERNELS_DIR`.
 
 Requirements:

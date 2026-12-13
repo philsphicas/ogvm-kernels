@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build one lab kernel in the pinned toolchain container:
+# Build one ogvm kernel in the pinned toolchain container:
 #   scripts/container-build.sh RELEASE OUTDIR
 # Downloads and verifies the kernel.org tarball on the host, then runs
 # scripts/build.sh in the container without network access. Set
@@ -28,7 +28,7 @@ if [ -z "$runtime" ]; then
 	done
 fi
 [ -n "$runtime" ] && command -v "$runtime" >/dev/null ||
-	{ echo "a container runtime (docker or podman) is required to build lab kernels" >&2; exit 1; }
+	{ echo "a container runtime (docker or podman) is required to build ogvm kernels" >&2; exit 1; }
 
 cache=$repo/.cache
 tarballs=$cache/tarballs

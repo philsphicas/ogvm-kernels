@@ -103,7 +103,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           {
-            echo "CM8100 lab kernels built from commit $GITHUB_SHA."
+            echo "CM8100 ogvm kernels built from commit $GITHUB_SHA."
             echo
             echo "Each kernel is upstream Linux at the stock version with the stock configuration,"
             echo "modules built in, QEMU virt drivers and the patches in patches/."

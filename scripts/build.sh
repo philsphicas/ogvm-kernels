@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build one lab kernel reproducibly from committed inputs:
+# Build one ogvm kernel reproducibly from committed inputs:
 #   scripts/build.sh RELEASE OUTDIR
 # Run it through scripts/container-build.sh, which supplies the pinned
 # toolchain. Inputs:
@@ -9,7 +9,7 @@
 #   $OGVM_KERNELS_TARBALLS/linux-<version>.tar.xz, checked against the meta
 # Outputs OUTDIR/zImage and OUTDIR/config.
 #
-# The lab kernel is upstream Linux at the stock version, configured from the
+# The ogvm kernel is upstream Linux at the stock version, configured from the
 # stock configuration with every module built in, plus the QEMU virt drivers.
 set -euo pipefail
 umask 022

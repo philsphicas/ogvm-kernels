@@ -1,6 +1,6 @@
 #!/bin/bash
 # Maintainer tool: record the stock kernel configuration of official CM81xx
-# firmware so CI can build the matching lab kernel without the bundle.
+# firmware so CI can build the matching ogvm kernel without the bundle.
 #
 #   scripts/import-config.sh CM81xx-25.11.9-production-signed.raucb [...]
 #

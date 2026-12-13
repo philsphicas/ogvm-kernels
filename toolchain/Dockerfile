@@ -1,4 +1,4 @@
-# Toolchain for reproducible lab-kernel builds. The base image is pinned by
+# Toolchain for reproducible ogvm kernel builds. The base image is pinned by
 # digest and every installed package comes from one dated Ubuntu archive
 # snapshot, so rebuilding this image yields the same compiler and tools.
 # Changing either pin changes the kernels it builds.
