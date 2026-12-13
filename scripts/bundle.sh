@@ -61,11 +61,12 @@ verify_bundle() {
 	# The verification RAUC performs (OpenSSL's CMS_verify of the detached
 	# signature over the payload, binary, against the pinned certificate as the
 	# only trust anchor, with the default S/MIME signing purpose and the
-	# certificate valid now), and the signer must be the pinned certificate
-	# itself rather than any certificate it could have issued.
+	# certificate valid now; the system CA store is not loaded), and the signer
+	# must be the pinned certificate itself rather than any certificate it could
+	# have issued.
 	rm -f "$work/signer.pem"
 	openssl cms -verify -binary -inform DER -in "$work/bundle.cms" -content <(head -c "$payload" "$work/bundle.raucb") \
-		-CAfile "$anchor" -purpose smimesign -signer "$work/signer.pem" -out /dev/null 2>/dev/null ||
+		-CAfile "$anchor" -no-CApath -no-CAstore -purpose smimesign -signer "$work/signer.pem" -out /dev/null 2>/dev/null ||
 		{ echo "official bundle verification failed" >&2; return 1; }
 	[ "$(grep -c 'BEGIN CERTIFICATE' "$work/signer.pem")" = 1 ] &&
 		[ "$(openssl x509 -in "$work/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)" = "$signer_pin" ] ||

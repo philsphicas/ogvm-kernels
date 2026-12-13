@@ -37,6 +37,7 @@ family). The firmware itself is never here: Opengear bundles are behind a login 
 | `scripts/container-build.sh` | Fetches and verifies the tarball, then runs `build.sh` in the pinned toolchain container with no network. |
 | `scripts/import-config.sh` | Maintainer tool: verifies bundles and records their configurations. |
 | `scripts/local-build.sh` | Builds and installs the kernel for a bundle. ogvm's `make kernel` runs it. |
+| `scripts/test-bundle.sh` | Checks bundle verification against a real CM81xx bundle: it must verify, and a changed payload byte, a SquashFS beyond the signed payload, a truncated copy and a wrong signer pin must each be rejected. |
 | `toolchain/Dockerfile` | The pinned toolchain. |
 | `expected.sha256` | The zImage each release must reproduce. CI fails on any difference. |
 | `COPYING` | GPL-2.0, the license of everything here. |
