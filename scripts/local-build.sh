@@ -68,15 +68,6 @@ if [ -e "$target/zImage" ]; then
 	echo "instances pin the kernel they first booted; remove it explicitly to rebuild" >&2
 	exit 1
 fi
-# ogvm versions before the rename from "lab kernel" cached kernels under
-# ogvm/lab-kernels. ogvm run copies such a kernel into ogvm/kernels when it
-# needs it, so a build must not shadow it.
-legacy="$data/ogvm/lab-kernels/$family/$release/zImage"
-if [ -e "$legacy" ] || [ -L "$legacy" ]; then
-	echo "an earlier ogvm installed the ogvm kernel for $release: $legacy" >&2
-	echo "ogvm run copies it to $target/zImage; instances pin the kernel they first booted, so remove it explicitly to rebuild" >&2
-	exit 1
-fi
 
 echo "Building the ogvm kernel for stock $release"
 OGVM_KERNELS_CONFIGS=$configs "$repo/scripts/container-build.sh" "$release" "$work/out"

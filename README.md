@@ -130,9 +130,7 @@ ogvm pins one tag, each asset's SHA256 and the commit behind it in
 `scripts/local-build.sh BUNDLE.raucb` verifies the bundle and builds in the
 same container. It then installs the kernel into ogvm's cache,
 `$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/`, but never replaces an
-installed kernel. It also refuses a release that an ogvm version from before
-the rename (when this was the "lab kernel") cached under `ogvm/lab-kernels`:
-ogvm copies that kernel into the new cache when it needs it.
+installed kernel.
 
 If the bundle's configuration is already recorded, the result is bit-identical
 to the published kernel. Otherwise the script builds from the bundle's own
