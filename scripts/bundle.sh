@@ -30,7 +30,7 @@ verify_bundle() {
 	# be a regular file, with the same size bound as `ogvm create`, so a FIFO or
 	# growing file cannot hang or fill it.
 	exec 8<"$bundle"
-	[ "$(stat -L -c %F /dev/fd/8)" = "regular file" ] || { exec 8<&-; echo "bundle is not a regular file: $bundle" >&2; return 1; }
+	[ "$(LC_ALL=C stat -L -c %F /dev/fd/8)" = "regular file" ] || { exec 8<&-; echo "bundle is not a regular file: $bundle" >&2; return 1; }
 	head -c "$((max_bundle + 1))" <&8 >"$work/bundle.raucb"
 	exec 8<&-
 	local size cms_size
@@ -64,9 +64,14 @@ verify_bundle() {
 	# certificate valid now; the system CA store is not loaded), and the signer
 	# must be the pinned certificate itself rather than any certificate it could
 	# have issued.
+	# OpenSSL 1.1.1 has no -no-CAstore (stores came with 3.0); there, -CAfile
+	# with -no-CApath already loads no other trust.
+	local no_store=() help
+	help=$(openssl cms -help 2>&1 || true)
+	[[ $help == *-no-CAstore* ]] && no_store=(-no-CAstore)
 	rm -f "$work/signer.pem"
 	openssl cms -verify -binary -inform DER -in "$work/bundle.cms" -content <(head -c "$payload" "$work/bundle.raucb") \
-		-CAfile "$anchor" -no-CApath -no-CAstore -purpose smimesign -signer "$work/signer.pem" -out /dev/null 2>/dev/null ||
+		-CAfile "$anchor" -no-CApath "${no_store[@]}" -purpose smimesign -signer "$work/signer.pem" -out /dev/null 2>/dev/null ||
 		{ echo "official bundle verification failed" >&2; return 1; }
 	[ "$(grep -c 'BEGIN CERTIFICATE' "$work/signer.pem")" = 1 ] &&
 		[ "$(openssl x509 -in "$work/signer.pem" -outform DER | sha256sum | cut -d' ' -f1)" = "$signer_pin" ] ||
