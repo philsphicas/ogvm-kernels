@@ -1,8 +1,11 @@
 # Toolchain for reproducible ogvm kernel builds. The base image is pinned by
 # digest and every installed package comes from one dated Ubuntu archive
 # snapshot, so rebuilding this image yields the same compiler and tools.
-# Changing either pin changes the kernels it builds.
-ARG BASE=ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+# Changing either pin changes the kernels it builds. The base is Docker's
+# official ubuntu:24.04 image, pulled from its Amazon ECR Public copy rather
+# than Docker Hub, whose token service rate-limits CI runners; the digest is
+# the same on both.
+ARG BASE=public.ecr.aws/docker/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 # The snapshot service is HTTPS-only and the base image has no CA bundle. This
 # throwaway stage supplies one; apt still verifies the archive signatures.
