@@ -16,15 +16,17 @@ configuration, plus the following changes:
 Everything else, including the stock initramfs and root filesystem, is the
 signed firmware.
 
-ogvm downloads the kernel it needs from this repository's releases, checks it
-against a SHA256 pinned in ogvm, and caches it at
-`$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/zImage` (`cm8100` is the firmware
-family). The firmware itself is never here: Opengear bundles are behind a login and must be downloaded manually.
+ogvm pins each kernel it uses, by release URL and SHA256, in its
+`internal/assets/assets.txt`, and installs them into its asset store. The
+firmware itself is never here: Opengear bundles are behind a login and must be
+downloaded manually.
 
-| Stock kernel | Firmware   | Upstream tarball       |
-|--------------|------------|------------------------|
-| `6.6.84-og`  | 25.11.9    | `linux-6.6.84.tar.xz`  |
-| `6.18.33-og` | 26.11.0    | `linux-6.18.33.tar.xz` |
+| Stock kernel  | Firmware   | Upstream tarball        |
+|---------------|------------|-------------------------|
+| `6.6.84-og`   | 25.11.9    | `linux-6.6.84.tar.xz`   |
+| `6.6.142-og`  | 26.08.2    | `linux-6.6.142.tar.xz`  |
+| `6.18.33-og`  | 26.11.0    | `linux-6.18.33.tar.xz`  |
+| `6.18.57-og`  | 26.11.1    | `linux-6.18.57.tar.xz`  |
 
 ## Layout
 
@@ -72,7 +74,8 @@ Each patch header explains why. The TLB patch applies to both 6.6 and 6.18. The
 others need separate 6.6 and 6.18 variants: `of_device_make_bus_id` moved
 from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
 in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
-added code is identical.
+added code is identical. Each series' variants apply unchanged, with fuzz 0, to
+every release of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
 
 ## Reproducible builds
 
@@ -119,10 +122,10 @@ push. Pushing a `v*` tag publishes a GitHub release with these assets:
   - `toolchain-packages.txt`: the exact Ubuntu package versions of the
     toolchain image that built the kernels.
 
-ogvm pins one tag, each asset's SHA256 and the commit behind it in
-`internal/kernelrelease/manifest.txt`. It lists the kernels of earlier tags
-as `superseded`: instances that pinned one keep booting it, while new
-instances use the pinned tag's kernel.
+ogvm pins each kernel as a `kernel RELEASE URL SHA256` line in
+`internal/assets/assets.txt`. A VM pins the kernel it first boots for each
+release, so ogvm keeps the lines of kernels VMs may have pinned; new pins take
+the last line for the release.
 
 ## Supporting new firmware
 
@@ -142,8 +145,8 @@ instances use the pinned tag's kernel.
 4. Build twice and check that the hashes match:
    `scripts/container-build.sh <release> out/a` and `out/b`.
 5. Add the hash to `expected.sha256`.
-6. Commit, push, tag `vN`, then update ogvm's manifest, adding the replaced
-   kernels' hashes as `superseded` lines.
+6. Commit, push, tag `vN`, then add a `kernel` line for each new release to
+   ogvm's `internal/assets/assets.txt`, keeping the existing lines.
 
 ## Building for one bundle
 
