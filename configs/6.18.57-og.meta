@@ -1,0 +1,7 @@
+# Written by scripts/import-config.sh from signed CM81xx bundles.
+release=6.18.57-og
+upstream_version=6.18.57
+upstream_sha256=5bd9acdc82ec5efc3790ae840e5aaa40dfde7efff261cf6dde902dc570acf98c
+stock_config_sha256=786f0a6beb180fb269c774a38b44a93bfc66b3ca731a0d5250d47648caa59ad6
+# firmware=<version> <kernel.img SHA256 from its signed manifest>
+firmware=26.11.1 99c0eb7b4059b3049943816c45eeb53f1cff5ab2259d17eee1e74d827733a2c0
