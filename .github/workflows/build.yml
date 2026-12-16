@@ -32,6 +32,16 @@ jobs:
         release: ${{ fromJSON(needs.releases.outputs.releases) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The registry and archives sometimes refuse runners: build the
+      # toolchain image first, with its log and a few attempts. The build
+      # below then reuses it from the cache.
+      - name: Toolchain
+        run: |
+          for attempt in 1 2 3; do
+            docker build --progress=plain toolchain && exit 0
+            sleep 60
+          done
+          exit 1
       - name: Build
         run: OGVM_KERNELS_NICE=0 scripts/container-build.sh "${{ matrix.release }}" "out/${{ matrix.release }}"
       - name: Stage assets
