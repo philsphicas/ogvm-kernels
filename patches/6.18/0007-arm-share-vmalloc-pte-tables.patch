@@ -1,0 +1,40 @@
+ogvm kernel: share vmalloc PTE tables before the first ARM MM switch
+
+On two-level ARM, switch_mm() installs the incoming page directory while
+the CPU is still using the outgoing task's stack. A missing entry for
+that stack cannot be repaired by taking a fault on the same stack.
+
+A new vmalloc table can be used by a second allocation before the first
+one updates vmalloc_seq. Checking just before the switch also cannot
+exclude a concurrent PGD copy writing back an older empty entry.
+
+Populate empty pairs after static device mappings, before any process
+PGD is copied. On SMP, ARM does not replace these tables with sections.
+All roots now share the same PTE pages; stack allocation, unmapping and
+guards still operate on individual PTEs. This costs one 4 KiB page per
+empty 2 MiB pair (at most 480 KiB for the guest's 240 MiB vmalloc area).
+
+--- a/arch/arm/mm/mmu.c
++++ b/arch/arm/mm/mmu.c
+@@ -1450,6 +1450,21 @@
+ 	/* Reserve fixed i/o space in VMALLOC region */
+ 	pci_reserve_io();
+ 
++#if defined(CONFIG_ARCH_VIRT) && defined(CONFIG_SMP) && \
++	defined(CONFIG_VMAP_STACK) && !defined(CONFIG_ARM_LPAE)
++	/*
++	 * Keep the outgoing stack mapped across TTBR0 changes. Give all
++	 * PGDs the same vmalloc PTE tables from the start. A static
++	 * section may already occupy either half of a PMD.
++	 */
++	for (addr = VMALLOC_START; addr < VMALLOC_END; addr += PMD_SIZE) {
++		pmd_t *pmd = pmd_off_k(addr);
++
++		if (pmd_none(pmd[0]) && pmd_none(pmd[1]))
++			early_pte_alloc(pmd, addr, _PAGE_KERNEL_TABLE);
++	}
++#endif
++
+ 	/*
+ 	 * Finally flush the caches and tlb to ensure that we're in a
+ 	 * consistent state wrt the writebuffer.  This also ensures that
