@@ -70,8 +70,18 @@ derives from the driver name and ethtool's link modes:
 
 These are ethtool operations only; the data path is unchanged.
 
-Each patch header explains why. The TLB patch applies to both 6.6 and 6.18. The
-others need separate 6.6 and 6.18 variants: `of_device_make_bus_id` moved
+Patch `0006` (6.18 only) makes the 8250 PCI helper reuse the Exar card's
+BAR mapping instead of mapping it again and triggering a warning per UART.
+The 6.6 Exar driver already uses the probe's mapping directly.
+
+Patch `0007` (6.18 only) allocates shared vmalloc page tables at boot on
+non-LPAE ARM `virt` builds with SMP and `VMAP_STACK`. An address-space switch
+can then keep using the outgoing task's stack without waiting for a new
+page-directory entry. Stack guard pages stay unmapped. On the tested 2 GiB
+CM8148-10G VM, the tables for the 240 MiB vmalloc area use 480 KiB of RAM.
+
+Each patch header explains why. The TLB patch applies to both 6.6 and 6.18.
+Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved
 from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
 in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
 added code is identical. Each series' variants apply unchanged, with fuzz 0, to
