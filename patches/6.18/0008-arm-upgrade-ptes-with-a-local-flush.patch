@@ -1,0 +1,84 @@
+ogvm kernel: flush only the local TLB when a fault adds permission
+
+ptep_set_access_flags() makes a PTE more permissive and never changes
+the page it maps. The generic version still calls flush_tlb_page(). With
+patch 0004, that interrupts the other CPUs in mm_cpumask() and waits for
+each one to flush, for example when a process writes to a page that a
+forked child no longer shares.
+
+Flush only the local TLB instead. The old entry maps the same page with
+less permission, so a CPU that still holds it can take extra write
+faults, but cannot reach a wrong page or gain access. If such a fault is
+not a retry and finds the PTE already correct, handle_pte_fault() calls
+flush_tlb_page(), as it does now, which removes the old entry from every
+CPU in mm_cpumask(). One store may fault more than once before that: a
+retried fault skips the flush, the PTE can change while a fault is being
+handled, and the task can move to another CPU that still holds the old
+entry.
+
+Only upgrades change. Page replacement, write protection and unmapping
+still flush every CPU in mm_cpumask().
+
+A kernel store to user memory with page faults disabled fails with
+-EFAULT instead, so its caller has to fault the page in for writing and
+retry. The futex code already does. Both 6.18 kernels also link
+copy_to_user_nofault() and its callers up to vread_iter(), but the only
+user of vread_iter() is /proc/kcore, which cannot be enabled on ARM.
+
+Keep the generic version with UACCESS_WITH_MEMCPY or HUGETLB_PAGE, whose
+users cannot recover from an old entry.
+
+Only the two 6.18 configurations here have been checked. They enable
+neither option, and the futex code is the only code they can reach that
+makes such a store. An out-of-tree module or another configuration may
+differ: BPF_EVENTS does not select the generic version, and its
+bpf_probe_write_user() could get -EFAULT for a page that is already
+writable.
+
+--- a/arch/arm/include/asm/pgtable.h
++++ b/arch/arm/include/asm/pgtable.h
+@@ -213,6 +213,24 @@
+ 		      pte_t *ptep, pte_t pteval, unsigned int nr);
+ #define set_ptes set_ptes
+ 
++/*
++ * An upgraded PTE maps the same page with more permission, so the upgrade
++ * flushes only the local TLB. A CPU that still holds the old entry can take
++ * extra write faults until handle_pte_fault() finds the PTE already correct
++ * and calls flush_tlb_page(). A store made with page faults disabled gets
++ * -EFAULT instead, so its caller must fault the page in and retry.
++ *
++ * Two users cannot recover from an old entry, so keep the generic version if
++ * either is built: __copy_to_user_memcpy() stores to user pages under the PTE
++ * lock with no fixup, and hugetlb_fault() does not flush an unchanged entry.
++ */
++#if defined(CONFIG_SMP) && !defined(CONFIG_UACCESS_WITH_MEMCPY) && \
++	!defined(CONFIG_HUGETLB_PAGE)
++#define __HAVE_ARCH_PTEP_SET_ACCESS_FLAGS
++int ptep_set_access_flags(struct vm_area_struct *vma, unsigned long addr,
++			  pte_t *ptep, pte_t entry, int dirty);
++#endif
++
+ static inline pte_t clear_pte_bit(pte_t pte, pgprot_t prot)
+ {
+ 	pte_val(pte) &= ~pgprot_val(prot);
+--- a/arch/arm/mm/mmu.c
++++ b/arch/arm/mm/mmu.c
+@@ -1830,3 +1830,17 @@
+ 		pteval = pte_next_pfn(pteval);
+ 	}
+ }
++
++#ifdef __HAVE_ARCH_PTEP_SET_ACCESS_FLAGS
++int ptep_set_access_flags(struct vm_area_struct *vma, unsigned long addr,
++			  pte_t *ptep, pte_t entry, int dirty)
++{
++	int changed = !pte_same(ptep_get(ptep), entry);
++
++	if (changed) {
++		set_pte_at(vma->vm_mm, addr, ptep, entry);
++		local_flush_tlb_page(vma, addr);
++	}
++	return changed;
++}
++#endif
