@@ -19,11 +19,16 @@ entry.
 Only upgrades change. Page replacement, write protection and unmapping
 still flush every CPU in mm_cpumask().
 
-A kernel store to user memory with page faults disabled fails with
+A kernel store to user memory under pagefault_disable() fails with
 -EFAULT instead, so its caller has to fault the page in for writing and
-retry. The futex paths examined already do. Both 6.18 kernels also link
-copy_to_user_nofault() and its callers up to vread_iter(), but the only
-user of vread_iter() is /proc/kcore, which cannot be enabled on ARM.
+retry. In the two 6.18 configurations here, the only such stores that can
+run are in the futex code: robust-list cleanup, FUTEX_WAKE_OP, and the PI
+lock, unlock, requeue and owner fixup paths. Each of them calls
+fault_in_user_writeable() and then retries. That helper never sets
+FAULT_FLAG_TRIED, so it does reach flush_tlb_page() when the PTE is
+already correct. Both kernels also link copy_to_user_nofault() and its
+callers up to vread_iter(), but the only user of vread_iter() is
+/proc/kcore, which cannot be enabled on ARM.
 
 Keep the generic version with UACCESS_WITH_MEMCPY, HUGETLB_PAGE or
 BPF_EVENTS. Each builds code that cannot recover from an old entry. With
@@ -31,9 +36,14 @@ BPF_EVENTS that is bpf_probe_write_user(), which does not retry and could
 get -EFAULT for a page that is already writable.
 
 Only the two 6.18 configurations here have been checked, and all three
-options are off in both. Not every kernel store to user memory with page
-faults disabled was examined, and an out-of-tree module or another
-configuration may contain one that does not retry.
+options are off in both. An out-of-tree module or another configuration
+may contain a store under pagefault_disable() that does not retry.
+
+Linux 6.19 has the corresponding change for arm64, also made because of
+write faults after fork(): commit cb1fa2e99955 ("arm64, tlbflush: don't
+TLBI broadcast if page reused in write fault"). There the CPU that takes
+the extra fault flushes only its own TLB; here it still flushes every CPU
+in mm_cpumask().
 
 --- a/arch/arm/include/asm/pgtable.h
 +++ b/arch/arm/include/asm/pgtable.h
