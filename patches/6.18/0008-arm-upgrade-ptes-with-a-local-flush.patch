@@ -21,7 +21,7 @@ still flush every CPU in mm_cpumask().
 
 A kernel store to user memory with page faults disabled fails with
 -EFAULT instead, so its caller has to fault the page in for writing and
-retry. The futex code already does. Both 6.18 kernels also link
+retry. The futex paths examined already do. Both 6.18 kernels also link
 copy_to_user_nofault() and its callers up to vread_iter(), but the only
 user of vread_iter() is /proc/kcore, which cannot be enabled on ARM.
 
@@ -30,10 +30,10 @@ BPF_EVENTS. Each builds code that cannot recover from an old entry. With
 BPF_EVENTS that is bpf_probe_write_user(), which does not retry and could
 get -EFAULT for a page that is already writable.
 
-Only the two 6.18 configurations here have been checked. They enable none
-of these options, and the futex code is the only code they can reach that
-stores to user memory with page faults disabled. An out-of-tree module or
-another configuration may differ.
+Only the two 6.18 configurations here have been checked, and all three
+options are off in both. Not every kernel store to user memory with page
+faults disabled was examined, and an out-of-tree module or another
+configuration may contain one that does not retry.
 
 --- a/arch/arm/include/asm/pgtable.h
 +++ b/arch/arm/include/asm/pgtable.h
