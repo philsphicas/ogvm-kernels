@@ -88,10 +88,10 @@ reach a wrong page or gain access. Those faults stop once the kernel finds the
 entry already correct and does its usual cross-CPU flush. Removing a mapping or
 a permission still does that flush. Kernel code that stores to user memory with
 page faults disabled gets an error instead and has to retry, as the futex code
-does. Configurations with `UACCESS_WITH_MEMCPY` or `HUGETLB_PAGE` keep the
-generic code. Only the two 6.18 configurations here have been checked, and
-neither enables those options. Read the patch header before building a
-different one with `scripts/local-build.sh`.
+does. Configurations with `UACCESS_WITH_MEMCPY`, `HUGETLB_PAGE` or `BPF_EVENTS`
+keep the generic code. Only the two 6.18 configurations here have been checked,
+and neither enables any of those options. Read the patch header before building
+a different one with `scripts/local-build.sh`.
 
 Each patch header explains why. Patch `0004` applies to both 6.6 and 6.18.
 Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved

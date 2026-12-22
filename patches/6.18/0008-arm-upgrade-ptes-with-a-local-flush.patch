@@ -25,19 +25,19 @@ retry. The futex code already does. Both 6.18 kernels also link
 copy_to_user_nofault() and its callers up to vread_iter(), but the only
 user of vread_iter() is /proc/kcore, which cannot be enabled on ARM.
 
-Keep the generic version with UACCESS_WITH_MEMCPY or HUGETLB_PAGE, whose
-users cannot recover from an old entry.
+Keep the generic version with UACCESS_WITH_MEMCPY, HUGETLB_PAGE or
+BPF_EVENTS. Each builds code that cannot recover from an old entry. With
+BPF_EVENTS that is bpf_probe_write_user(), which does not retry and could
+get -EFAULT for a page that is already writable.
 
-Only the two 6.18 configurations here have been checked. They enable
-neither option, and the futex code is the only code they can reach that
-makes such a store. An out-of-tree module or another configuration may
-differ: BPF_EVENTS does not select the generic version, and its
-bpf_probe_write_user() could get -EFAULT for a page that is already
-writable.
+Only the two 6.18 configurations here have been checked. They enable none
+of these options, and the futex code is the only code they can reach that
+stores to user memory with page faults disabled. An out-of-tree module or
+another configuration may differ.
 
 --- a/arch/arm/include/asm/pgtable.h
 +++ b/arch/arm/include/asm/pgtable.h
-@@ -213,6 +213,24 @@
+@@ -213,6 +213,25 @@
  		      pte_t *ptep, pte_t pteval, unsigned int nr);
  #define set_ptes set_ptes
  
@@ -48,12 +48,13 @@ writable.
 + * and calls flush_tlb_page(). A store made with page faults disabled gets
 + * -EFAULT instead, so its caller must fault the page in and retry.
 + *
-+ * Two users cannot recover from an old entry, so keep the generic version if
-+ * either is built: __copy_to_user_memcpy() stores to user pages under the PTE
-+ * lock with no fixup, and hugetlb_fault() does not flush an unchanged entry.
++ * Three users cannot recover from an old entry, so keep the generic version
++ * if any is built: __copy_to_user_memcpy() stores to user pages under the PTE
++ * lock with no fixup, hugetlb_fault() does not flush an unchanged entry, and
++ * bpf_probe_write_user() does not retry.
 + */
 +#if defined(CONFIG_SMP) && !defined(CONFIG_UACCESS_WITH_MEMCPY) && \
-+	!defined(CONFIG_HUGETLB_PAGE)
++	!defined(CONFIG_HUGETLB_PAGE) && !defined(CONFIG_BPF_EVENTS)
 +#define __HAVE_ARCH_PTEP_SET_ACCESS_FLAGS
 +int ptep_set_access_flags(struct vm_area_struct *vma, unsigned long addr,
 +			  pte_t *ptep, pte_t entry, int dirty);
