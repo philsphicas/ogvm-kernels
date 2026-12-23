@@ -1,0 +1,30 @@
+ogvm kernel: keep 128 SquashFS metadata blocks instead of 8
+
+SquashFS caches eight 8 KiB metadata blocks per mount, 64 KiB in all. A
+CM8148 restart (26.11.1, 6.18.57) uses about 130 different ones until the
+first SSH login, so the same blocks are read from the disk and decompressed
+again and again: 8,311 of 8,442 metadata reads up to that point were
+repeats, and so were 14,859 of 14,872 while the system settled. Replaying
+the recorded order against 128 entries leaves 132 and 30 reads.
+
+This costs 1 MiB per mounted SquashFS. In normal operation the firmware
+mounts one, its root file system. The lookup stays linear, but it starts
+at the block found last. In the same recording that was the right one for
+97% of the lookups before the login and 99% afterwards.
+
+The constant also limits how far apart the positions are that SquashFS
+remembers in the block list of a large file. That changes only for files
+of at least 1,835,008 blocks, which is 7 GiB with the smallest block size.
+The largest file in the root image of firmware 26.11.1 has 61 MB.
+
+--- a/fs/squashfs/squashfs_fs.h
++++ b/fs/squashfs/squashfs_fs.h
+@@ -202,7 +202,7 @@
+ #define SQUASHFS_XATTR_OFFSET(A)	((unsigned int) ((A) & 0xffff))
+ 
+ /* cached data constants for filesystem */
+-#define SQUASHFS_CACHED_BLKS		8
++#define SQUASHFS_CACHED_BLKS		128
+ 
+ /* meta index cache */
+ #define SQUASHFS_META_INDEXES	(SQUASHFS_METADATA_SIZE / sizeof(unsigned int))

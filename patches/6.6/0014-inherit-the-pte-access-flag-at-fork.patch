@@ -1,0 +1,44 @@
+ogvm kernel: let a forked child inherit the PTE access flag
+
+fork() marks every page-table entry that it copies as old. Without a
+hardware access flag, an old entry cannot be used at all: with the
+two-level page tables used here, its hardware PTE is empty until a page
+fault marks it young again. So the child takes a fault when it first reads
+such a page, even if the parent has just used it.
+
+When arch_has_hw_pte_young() is false, copy the parent's flag instead. An
+entry that is old in the parent stays old in the child. On a CM8148 VM with
+6.18.57, this removed all 6,058 faults of this kind from one
+`ogcli get ports`.
+
+In 6.6, fork() copies one entry at a time. The variant for 6.18, where it
+can also copy several entries in one batch, still marks such a batch as old.
+
+The flag is only a hint of recent use. Reclaim reads it, and so do idle
+page tracking and the "Referenced" line of smaps. A page that the parent
+used now counts as used by the child as well, so it may be kept in memory
+a little longer. ARM already accepts this for file pages that are mapped
+ahead of their first use; see arch_wants_old_prefaulted_pte().
+
+If the flag of an executable entry is set, fork() now also invalidates the
+instruction cache when it copies the entry. Before, this could only happen
+later, when the child first used the page. It rarely concerns ordinary
+program text, because fork() normally does not copy the entries of a file
+mapping without changed pages. QEMU ignores the instruction.
+
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -971,7 +971,12 @@
+ 	 */
+ 	if (vm_flags & VM_SHARED)
+ 		pte = pte_mkclean(pte);
+-	pte = pte_mkold(pte);
++	/*
++	 * Without a hardware access flag, an old PTE costs the child a fault,
++	 * so keep the parent's flag.
++	 */
++	if (arch_has_hw_pte_young())
++		pte = pte_mkold(pte);
+ 
+ 	if (!userfaultfd_wp(dst_vma))
+ 		pte = pte_clear_uffd_wp(pte);

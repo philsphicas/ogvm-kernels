@@ -1,0 +1,46 @@
+ogvm kernel: let a forked child inherit the PTE access flag
+
+fork() marks every page-table entry that it copies as old. Without a
+hardware access flag, an old entry cannot be used at all: with the
+two-level page tables used here, its hardware PTE is empty until a page
+fault marks it young again. So the child takes a fault when it first reads
+such a page, even if the parent has just used it.
+
+When arch_has_hw_pte_young() is false, copy the parent's flag instead. An
+entry that is old in the parent stays old in the child. On a CM8148 VM with
+6.18.57, this removed all 6,058 faults of this kind from one
+`ogcli get ports`.
+
+fork() can copy several entries of a large folio in one batch, which gives
+all of them the bits of the first one. Such a batch is still marked old.
+That is rare here: on 32-bit ARM, files and anonymous memory use large
+folios only with LPAE, which these kernels do not have.
+
+The flag is only a hint of recent use. Reclaim reads it, and so do idle
+page tracking and the "Referenced" line of smaps. A page that the parent
+used now counts as used by the child as well, so it may be kept in memory
+a little longer. ARM already accepts this for file pages that are mapped
+ahead of their first use; see arch_wants_old_prefaulted_pte().
+
+If the flag of an executable entry is set, fork() now also invalidates the
+instruction cache when it copies the entry. Before, this could only happen
+later, when the child first used the page. It rarely concerns ordinary
+program text, because fork() normally does not copy the entries of a file
+mapping without changed pages. QEMU ignores the instruction.
+
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -1109,7 +1109,12 @@
+ 	/* If it's a shared mapping, mark it clean in the child. */
+ 	if (src_vma->vm_flags & VM_SHARED)
+ 		pte = pte_mkclean(pte);
+-	pte = pte_mkold(pte);
++	/*
++	 * Without a hardware access flag, an old PTE costs the child a fault,
++	 * so keep the parent's flag. For a batch, only the first one is known.
++	 */
++	if (nr > 1 || arch_has_hw_pte_young())
++		pte = pte_mkold(pte);
+ 
+ 	if (!userfaultfd_wp(dst_vma))
+ 		pte = pte_clear_uffd_wp(pte);

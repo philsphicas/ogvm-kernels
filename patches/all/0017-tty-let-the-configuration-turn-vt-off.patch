@@ -1,0 +1,24 @@
+ogvm kernel: let the configuration turn virtual terminals off
+
+The stock configurations have CONFIG_VT, whose prompt only appears with
+CONFIG_EXPERT, and EXPERT changes other options too. Always show it:
+scripts/build.sh turns VT off.
+
+A CM8100 VM has no display or keyboard; its console is the PL011 UART.
+VT adds 64 terminals, a console driver, and devices for the contents of the
+terminals in use. A running CM8148-10G VM with 26.11.1 had 86 of these
+devices in all, and each of them had caused an event for udev since the
+start. The firmware (26.08.2 and 26.11.1) would only use them for login
+prompts, and systemd starts none of these when there is no /dev/tty0.
+
+--- a/drivers/tty/Kconfig
++++ b/drivers/tty/Kconfig
+@@ -11,7 +11,7 @@ config TTY
+ if TTY
+ 
+ config VT
+-	bool "Virtual terminal" if EXPERT
++	bool "Virtual terminal"
+ 	select INPUT
+ 	default y if !UML
+ 	help

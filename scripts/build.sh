@@ -53,12 +53,18 @@ sed 's/=m$/=y/' "$stock" >"$src/.config"
 	-e ARCH_VIRT -e ARM_PSCI -e PCI_HOST_GENERIC -e VIRTIO_MENU -e VIRTIO -e VIRTIO_PCI -e VIRTIO_MMIO \
 	-e VIRTIO_BLK -e VIRTIO_NET -e VIRTIO_CONSOLE -e HW_RANDOM_VIRTIO -e ARM_AMBA -e SERIAL_AMBA_PL011 \
 	-e SERIAL_AMBA_PL011_CONSOLE -e RTC_DRV_PL031 -e ARM_ARCH_TIMER -e TCG_TIS -e MMC_SDHCI_PCI -e GPIO_PL061 \
-	--set-val NR_CPUS 8 -d ARM_PAN -d CPU_SW_DOMAIN_PAN
+	--set-val NR_CPUS 8 -d ARM_PAN -d CPU_SW_DOMAIN_PAN -d VT \
+	-d VMSPLIT_3G -e VMSPLIT_2G_OPT -d HIGHPTE
 make -C "$src" -s ARCH=arm CROSS_COMPILE="$cross" olddefconfig
 for option in ARCH_VIRT VIRTIO_MMIO VIRTIO_NET SERIAL_AMBA_PL011_CONSOLE TCG_TIS MMC_SDHCI_PCI MMC_BLOCK; do
 	grep -q "^CONFIG_$option=y$" "$src/.config" || { echo "required option CONFIG_$option is unavailable" >&2; exit 1; }
 done
-! grep -q '^CONFIG_CPU_SW_DOMAIN_PAN=y$' "$src/.config" || { echo "CONFIG_CPU_SW_DOMAIN_PAN could not be disabled" >&2; exit 1; }
+for option in CPU_SW_DOMAIN_PAN VT HIGHPTE; do
+	! grep -q "^CONFIG_$option=y$" "$src/.config" || { echo "CONFIG_$option could not be disabled" >&2; exit 1; }
+done
+# VMSPLIT_2G_OPT (patches/all/0012) keeps all RAM of a 2 GiB guest mapped.
+grep -q '^CONFIG_PAGE_OFFSET=0x70000000$' "$src/.config" ||
+	{ echo "the memory split could not be configured" >&2; exit 1; }
 make -C "$src" -s ARCH=arm CROSS_COMPILE="$cross" -j"$(nproc)" zImage
 built=$(cat "$src/include/config/kernel.release")
 [ "$built" = "$release" ] || { echo "built release $built does not match stock $release" >&2; exit 1; }

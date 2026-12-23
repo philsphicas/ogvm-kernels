@@ -1,0 +1,139 @@
+ogvm kernel: no uevent files for drivers, buses and most built-in modules
+
+On every boot the firmware runs "udevadm trigger --type=all --action=add".
+It writes "add" to the uevent files it finds in sysfs, so that udev handles
+what was there before it. Besides devices, it finds every driver, every bus
+and every built-in module in /sys/module. A CM8148-10G guest with 6.18.57 has
+389 such files (206 drivers, 30 buses, 153 modules) besides 538 for
+devices. About 125 of them belong to modules that the stock kernel loads
+only when it needs them. Here they are built in.
+
+Each event took 25 to 35 ms of CPU time on a busy host. The firmware's
+61-opengear-serial.rules start cat twice for any event. udev also handles
+modules before block devices, and the firmware's local file systems wait
+for the name udev gives the boot partition.
+
+Only three of these 389 events change anything in the firmware:
+
+- block: the kernel then checks removable media every 2 s.
+- fuse and configfs: systemd then mounts their control file systems.
+
+Create the file for these three modules only. udevadm ignores a missing
+one. Devices keep theirs, and so does a module that is loaded.
+
+This was checked in the rule files of 26.08.2 and 26.11.1, and with
+"udevadm test" for all 389 events in a 26.11.1 guest.
+
+--- a/drivers/base/bus.c
++++ b/drivers/base/bus.c
+@@ -668,16 +668,6 @@ static void remove_probe_files(const struct bus_type *bus)
+ 	bus_remove_file(bus, &bus_attr_drivers_probe);
+ }
+ 
+-static ssize_t uevent_store(struct device_driver *drv, const char *buf,
+-			    size_t count)
+-{
+-	int rc;
+-
+-	rc = kobject_synth_uevent(&drv->p->kobj, buf, count);
+-	return rc ? rc : count;
+-}
+-static DRIVER_ATTR_WO(uevent);
+-
+ /**
+  * bus_add_driver - Add a driver to the bus.
+  * @drv: driver.
+@@ -724,11 +714,6 @@ int bus_add_driver(struct device_driver *drv)
+ 		goto out_detach;
+ 	}
+ 
+-	error = driver_create_file(drv, &driver_attr_uevent);
+-	if (error) {
+-		printk(KERN_ERR "%s: uevent attr (%s) failed\n",
+-			__func__, drv->name);
+-	}
+ 	error = driver_add_groups(drv, sp->bus->drv_groups);
+ 	if (error) {
+ 		/* How the hell do we get out of this pickle? Give up */
+@@ -780,7 +765,6 @@ void bus_remove_driver(struct device_driver *drv)
+ 	if (!drv->suppress_bind_attrs)
+ 		remove_bind_files(drv);
+ 	driver_remove_groups(drv, sp->bus->drv_groups);
+-	driver_remove_file(drv, &driver_attr_uevent);
+ 	klist_remove(&drv->p->knode_bus);
+ 	driver_detach(drv);
+ 	module_remove_driver(drv);
+@@ -858,31 +842,6 @@ static void klist_devices_put(struct klist_node *n)
+ 	put_device(dev);
+ }
+ 
+-static ssize_t bus_uevent_store(const struct bus_type *bus,
+-				const char *buf, size_t count)
+-{
+-	struct subsys_private *sp = bus_to_subsys(bus);
+-	int ret;
+-
+-	if (!sp)
+-		return -EINVAL;
+-
+-	ret = kobject_synth_uevent(&sp->subsys.kobj, buf, count);
+-	subsys_put(sp);
+-
+-	if (ret)
+-		return ret;
+-	return count;
+-}
+-/*
+- * "open code" the old BUS_ATTR() macro here.  We want to use BUS_ATTR_WO()
+- * here, but can not use it as earlier in the file we have
+- * DEVICE_ATTR_WO(uevent), which would cause a clash with the with the store
+- * function name.
+- */
+-static struct bus_attribute bus_attr_uevent = __ATTR(uevent, 0200, NULL,
+-						     bus_uevent_store);
+-
+ /**
+  * bus_register - register a driver-core subsystem
+  * @bus: bus to register
+@@ -919,10 +878,6 @@ int bus_register(const struct bus_type *bus)
+ 	if (retval)
+ 		goto out;
+ 
+-	retval = bus_create_file(bus, &bus_attr_uevent);
+-	if (retval)
+-		goto bus_uevent_fail;
+-
+ 	priv->devices_kset = kset_create_and_add("devices", NULL, bus_kobj);
+ 	if (!priv->devices_kset) {
+ 		retval = -ENOMEM;
+@@ -960,8 +915,6 @@ bus_probe_files_fail:
+ bus_drivers_fail:
+ 	kset_unregister(priv->devices_kset);
+ bus_devices_fail:
+-	bus_remove_file(bus, &bus_attr_uevent);
+-bus_uevent_fail:
+ 	kset_unregister(&priv->subsys);
+ 	/* Above kset_unregister() will kfree @priv */
+ 	priv = NULL;
+@@ -993,7 +946,6 @@ void bus_unregister(const struct bus_type *bus)
+ 	bus_kobj = &sp->subsys.kobj;
+ 	sysfs_remove_groups(bus_kobj, bus->bus_groups);
+ 	remove_probe_files(bus);
+-	bus_remove_file(bus, &bus_attr_uevent);
+ 
+ 	kset_unregister(sp->drivers_kset);
+ 	kset_unregister(sp->devices_kset);
+--- a/kernel/params.c
++++ b/kernel/params.c
+@@ -763,7 +763,10 @@ lookup_or_create_module_kobject(const char *name)
+ 		err = kobject_init_and_add(&mk->kobj, &module_ktype, NULL,
+ 					   "%s", name);
+ #ifdef CONFIG_MODULES
+-		if (!err)
++		/* The firmware's udev rules act on the "add" event of these. */
++		if (!err &&
++		    (!strcmp(name, "block") || !strcmp(name, "configfs") ||
++		     !strcmp(name, "fuse")))
+ 			err = sysfs_create_file(&mk->kobj, &module_uevent.attr);
+ #endif
+ 		if (err) {

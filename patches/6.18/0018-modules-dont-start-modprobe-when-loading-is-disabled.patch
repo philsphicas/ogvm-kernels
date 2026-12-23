@@ -1,0 +1,58 @@
+ogvm kernel: don't start modprobe when module loading is disabled
+
+ogvm boots the CM8100 with kernel.modules_disabled=1 and points
+kernel.modprobe at /dev/null, because every driver is built in and the
+firmware's modules don't fit this kernel. The kernel still starts the
+helper for each request_module(), and each start creates a process whose
+exec then fails. A CM8148-10G does this 14,662 times during its first boot
+of 26.11.1, which takes 1.7% of the guest's CPU time.
+
+All but 14 of these requests come from the firmware's UUID library. It
+looks up the MAC address of eth0 for every UUID; that name is fixed in the
+library, but the firmware itself gives the ports of a CM8100 other names.
+For an interface that doesn't exist, the kernel asks for a module twice,
+and the first boot creates 7,324 UUIDs.
+
+The caller waits for the helper, and no new module can be loaded once
+modules_disabled is set, so return -ENOENT at once, as for an empty
+modprobe path. Building with an empty CONFIG_MODPROBE_PATH would also need
+a change in ogvm, because ogvm sets the path on the command line and an
+empty value isn't accepted there.
+
+The error code matters to phylib. The failed exec returns -EACCES. When
+phylib asks for the driver of a PHY it finds after boot, such as the one
+in a USB network adapter, -EACCES makes it give up the PHY, while -ENOENT
+lets it continue.
+
+--- a/kernel/module/internal.h
++++ b/kernel/module/internal.h
+@@ -60,6 +60,7 @@
+ 
+ #define KMOD_PATH_LEN 256
+ extern char modprobe_path[];
++extern int modules_disabled;
+ 
+ struct load_info {
+ 	const char *name;
+--- a/kernel/module/kmod.c
++++ b/kernel/module/kmod.c
+@@ -142,7 +142,7 @@
+ 	 */
+ 	WARN_ON_ONCE(wait && current_is_async());
+ 
+-	if (!modprobe_path[0])
++	if (!modprobe_path[0] || READ_ONCE(modules_disabled))
+ 		return -ENOENT;
+ 
+ 	va_start(args, fmt);
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -126,7 +126,7 @@
+ }
+ 
+ /* Block module loading/unloading? */
+-static int modules_disabled;
++int modules_disabled;
+ core_param(nomodule, modules_disabled, bint, 0);
+ 
+ static const struct ctl_table module_sysctl_table[] = {
