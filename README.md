@@ -93,7 +93,20 @@ keep the generic code. Only the two 6.18 configurations here have been checked,
 and neither enables any of those options. Read the patch header before building
 a different one with `scripts/local-build.sh`.
 
-Each patch header explains why. Patch `0004` applies to both 6.6 and 6.18.
+Patch `0009` closes a gap that patch `0004` opens. With IPIs, a TLB flush for a
+process reaches only the CPUs in that process's CPU mask, and a CPU could run a
+process without being in its mask. A process needs a fresh ASID, the number that
+marks its TLB entries, when its old one has gone to another process, and the CPU
+that assigns the fresh number clears the mask. If two threads of the process
+started on two CPUs at that moment, this could remove the other CPU from the
+mask. That CPU then got none of the process's flushes until its next context
+switch, and could go on using a page that had been unmapped, replaced or
+write-protected. The patch puts such a CPU back into the mask, and adds the
+ordering that this needs between the mask, the ASID and the page tables. The
+stock kernels are not affected, because their TLB maintenance is broadcast to
+every CPU.
+
+Each patch header explains why. `0004` and `0009` apply to both 6.6 and 6.18.
 Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved
 from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
 in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
