@@ -106,12 +106,24 @@ ordering that this needs between the mask, the ASID and the page tables. The
 stock kernels are not affected, because their TLB maintenance is broadcast to
 every CPU.
 
-Each patch header explains why. `0004` and `0009` apply to both 6.6 and 6.18.
-Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved
-from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
-in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
-added code is identical. Each series' variants apply unchanged, with fuzz 0, to
-every release of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
+Patch `0010` removes a hang of the whole guest that patch `0004` made possible.
+`kmap()` lets the kernel reach a page of RAM that it doesn't map directly. Its
+table has 512 entries. When they are used up, it flushes the table from every
+CPU's TLB while it holds a lock, and ARM takes that lock with interrupts off. If
+another CPU was waiting for the lock at that moment, it could not answer the
+IPI, and the two CPUs waited for each other forever. The patch takes the lock
+with interrupts on, as Linux already does for ARMv6, where TLB flushes use IPIs
+as well. The 6.6 kernels use `kmap()` when a process reads the memory of another
+one through `/proc` or ptrace, for example its command line for `ps`. In the
+6.18 kernels only some drivers still use it.
+
+Each patch header explains why. `0004`, `0009` and `0010` apply to both 6.6
+and 6.18. Patches `0001`-`0003` and `0005` need variants:
+`of_device_make_bus_id` moved from `drivers/of/platform.c` to
+`drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
+`virtio_blk.c` changed. Only the context lines differ; the added code is
+identical. Each series' variants apply unchanged, with fuzz 0, to every release
+of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
 
 ## Reproducible builds
 
