@@ -146,6 +146,14 @@ largest process seen on this VM reserves about 675 MiB. A process that needs
 2 GiB, for example in a customer's container, has room for it on the hardware
 but not on an ogvm VM.
 
+The split also changes limits that depend on how much memory stays mapped or on
+the address space of a process. The kernel slows down programs that write files
+faster than the disk can take the data. On the measured 2 GiB VM, its threshold
+for file data that is waiting to reach the disk (`nr_dirty_threshold`) rose from
+about 125 MiB to about 315 MiB. If a VM is killed instead of shut down, more file
+data that was not yet on the disk can therefore be lost. The highest value that
+`vm.mmap_rnd_bits` accepts is 15 instead of 16. Its default of 8 stays the same.
+
 Patch `0013` flushes the whole TLB when a range of kernel addresses is larger
 than 2 MiB. ARM otherwise flushes such a range page by page on every CPU. When a
 BPF program is freed, the range covers the program's pages in the direct map as
@@ -178,6 +186,10 @@ Patch `0017` shows the prompt of `VT` without `EXPERT`, so that
 `scripts/build.sh` can disable virtual terminals. The VM has no display, but a
 running one had 86 devices that belong to them, and each of these had caused an
 event for udev since the start.
+
+The checks of the firmware's udev rules (`0016`) and of its use of virtual
+terminals (`0017`) covered firmware 26.08.2 and 26.11.1, but not 25.11.9
+(`6.6.84-og`) and 26.11.0 (`6.18.33-og`).
 
 Patch `0018` stops the kernel from starting modprobe once module loading is
 disabled, as it is on a CM8100 VM. The start would fail anyway, and the caller
