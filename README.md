@@ -74,11 +74,13 @@ Patch `0006` (6.18 only) makes the 8250 PCI helper reuse the Exar card's
 BAR mapping instead of mapping it again and triggering a warning per UART.
 The 6.6 Exar driver already uses the probe's mapping directly.
 
-Patch `0007` (6.18 only) allocates shared vmalloc page tables at boot on
-non-LPAE ARM `virt` builds with SMP and `VMAP_STACK`. An address-space switch
-can then keep using the outgoing task's stack without waiting for a new
-page-directory entry. Stack guard pages stay unmapped. On the tested 2 GiB
-CM8148-10G VM, the tables for the 240 MiB vmalloc area use 480 KiB of RAM.
+Patch `0007` allocates shared vmalloc page tables at boot on non-LPAE ARM
+`virt` builds with SMP and `VMAP_STACK`. An address-space switch can then keep
+using the outgoing task's stack without waiting for a new page-directory entry.
+Without the patch, a CPU can lose access to the stack it is using if the host
+pauses another virtual CPU just after that one has created a page table for new
+stacks. Stack guard pages stay unmapped. On the tested 2 GiB CM8148-10G VM, the
+tables for the 240 MiB vmalloc area use 480 KiB of RAM.
 
 Patch `0008` (6.18 only) flushes only the local TLB when a page fault adds
 permission to an existing page-table entry, for example when a process writes
@@ -123,8 +125,8 @@ and its data non-executable. With patch `0004`, the TLB flush for this reached
 only that CPU, and another one could use the old permissions until it switched
 to another process. The patch broadcasts this flush, which runs twice per boot.
 
-Each patch header explains why. `0004` and `0009` to `0011` apply to both 6.6
-and 6.18. Patches `0001`-`0003` and `0005` need variants:
+Each patch header explains why. `0004`, `0007` and `0009` to `0011` apply to
+both 6.6 and 6.18. Patches `0001`-`0003` and `0005` need variants:
 `of_device_make_bus_id` moved from `drivers/of/platform.c` to
 `drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
 `virtio_blk.c` changed. Only the context lines differ; the added code is
