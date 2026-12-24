@@ -16,13 +16,13 @@ configuration, plus the following changes:
   is disabled;
 - the small patches in [`patches/`](patches) are applied.
 
-Everything else, including the stock initramfs and root filesystem, is the
-signed firmware.
+The initramfs and the root filesystem come from the signed firmware.
 
-ogvm pins each kernel it uses, by release URL and SHA256, in its
-`internal/assets/assets.txt`, and installs them into its asset store. The
-firmware itself is never here: Opengear bundles are behind a login and must be
-downloaded manually.
+ogvm pins each ogvm kernel, by release URL and SHA256, in its
+`internal/assets/assets.txt`. The ogvm image contains these kernels; for an
+ogvm that runs without a container, `make assets` in the ogvm repository
+installs them. The firmware itself is never here: Opengear bundles are behind a
+login and must be downloaded manually.
 
 | Stock kernel  | Firmware   | Upstream tarball        |
 |---------------|------------|-------------------------|
@@ -41,7 +41,7 @@ downloaded manually.
 | `scripts/build.sh` | Builds one release from the committed inputs. It runs inside the container. |
 | `scripts/container-build.sh` | Fetches and verifies the tarball, then runs `build.sh` in the pinned toolchain container with no network. |
 | `scripts/import-config.sh` | Maintainer tool: verifies bundles and records their configurations. |
-| `scripts/local-build.sh` | Builds and installs the kernel for a bundle. ogvm's `make kernel` runs it. |
+| `scripts/local-build.sh` | Builds the kernel for one bundle; see [Building for one bundle](#building-for-one-bundle). |
 | `scripts/test-bundle.sh` | Checks bundle verification against a real CM81xx bundle: it must verify, and a changed payload byte, a SquashFS beyond the signed payload, a truncated copy and a wrong signer pin must each be rejected. |
 | `toolchain/Dockerfile` | The pinned toolchain. |
 | `expected.sha256` | The zImage each release must reproduce. CI fails on any difference. |
@@ -253,18 +253,19 @@ push. Pushing a `v*` tag publishes a GitHub release with these assets:
     toolchain image that built the kernels.
 
 ogvm pins each kernel as a `kernel RELEASE URL SHA256` line in
-`internal/assets/assets.txt`. A VM pins the kernel it first boots for each
-release, so ogvm keeps the lines of kernels VMs may have pinned; new pins take
-the last line for the release.
+`internal/assets/assets.txt`. At every boot of a CM81xx VM, the running ogvm
+takes the last line for the firmware kernel's release. The VM does not keep the
+kernel it first booted, so ogvm needs only one line per release.
 
 ## Supporting new firmware
 
 1. Download the bundle from the Opengear portal. Never commit it.
 2. Run `scripts/import-config.sh CM81xx-<version>-production-signed.raucb`.
-   - It verifies the bundle the way `ogvm create` does: the pinned signer,
-     the bundle signature (`openssl cms -verify`, the OpenSSL check RAUC
-     performs, with the signer required to be the pinned certificate), and
-     kernel.img against the signed manifest. RAUC is not needed.
+   - It verifies the bundle: the pinned signer, the bundle signature
+     (`openssl cms -verify`, the OpenSSL check RAUC performs, with the signer
+     required to be the pinned certificate), and kernel.img against the signed
+     manifest. RAUC is not needed. `ogvm run` makes the same checks when it
+     prepares a VM from a bundle.
    - It writes `configs/<release>.config` and `.meta`, recording the firmware
      version and kernel.img digest.
    - If the firmware reuses an already recorded kernel release, its
@@ -274,23 +275,24 @@ the last line for the release.
    apply with fuzz 0.
 4. Build twice and check that the hashes match:
    `scripts/container-build.sh <release> out/a` and `out/b`.
-5. Add the hash to `expected.sha256`.
-6. Commit, push, tag `vN`, then add a `kernel` line for each new release to
-   ogvm's `internal/assets/assets.txt`, keeping the existing lines.
+5. Record the hash in `expected.sha256`, which has one line per release.
+6. Commit and push, then push a `vN` tag. After CI has published the GitHub
+   release, update ogvm's `internal/assets/assets.txt`: add a `kernel` line for
+   each new kernel release, and replace the line of each one whose kernel
+   changed.
 
 ## Building for one bundle
 
 `scripts/local-build.sh BUNDLE.raucb` verifies the bundle and builds in the
-same container. It then installs the kernel into ogvm's cache,
-`$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/`, but never replaces an
-installed kernel.
+same container. It then copies the kernel and its configuration to
+`$XDG_DATA_HOME/ogvm/kernels/cm8100/<release>/` (under `~/.local/share` if
+`XDG_DATA_HOME` is not set), but never replaces a kernel that is already there.
+ogvm does not read this directory: its CM81xx VMs only boot the kernels listed
+in `internal/assets/assets.txt` (see [Releases](#releases)).
 
-If the bundle's configuration is already recorded, the result is bit-identical
-to the published kernel. Otherwise the script builds from the bundle's own
+If the bundle's configuration is already recorded, the result matches
+`expected.sha256`. Otherwise the script builds from the bundle's own
 configuration; this needs patches for the kernel's series.
-
-ogvm's `make kernel BUNDLE=...` runs this script from a checkout of the
-commit that ogvm pins, or from `OGVM_KERNELS_DIR`.
 
 Requirements:
 
