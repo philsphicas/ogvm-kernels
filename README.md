@@ -80,7 +80,20 @@ can then keep using the outgoing task's stack without waiting for a new
 page-directory entry. Stack guard pages stay unmapped. On the tested 2 GiB
 CM8148-10G VM, the tables for the 240 MiB vmalloc area use 480 KiB of RAM.
 
-Each patch header explains why. The TLB patch applies to both 6.6 and 6.18.
+Patch `0008` (6.18 only) flushes only the local TLB when a page fault adds
+permission to an existing page-table entry, for example when a process writes
+to a page that a forked child no longer shares. The entry still maps the same
+page, so a CPU that holds the old one can take extra write faults, but cannot
+reach a wrong page or gain access. Those faults stop once the kernel finds the
+entry already correct and does its usual cross-CPU flush. Removing a mapping or
+a permission still does that flush. Kernel code that stores to user memory with
+page faults disabled gets an error instead and has to retry, as the futex code
+does. Configurations with `UACCESS_WITH_MEMCPY`, `HUGETLB_PAGE` or `BPF_EVENTS`
+keep the generic code. Only the two 6.18 configurations here have been checked,
+and neither enables any of those options. Read the patch header before building
+a different one with `scripts/local-build.sh`.
+
+Each patch header explains why. Patch `0004` applies to both 6.6 and 6.18.
 Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved
 from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
 in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
