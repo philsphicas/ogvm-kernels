@@ -14,6 +14,9 @@ All roots now share the same PTE pages; stack allocation, unmapping and
 guards still operate on individual PTEs. This costs one 4 KiB page per
 empty 2 MiB pair (at most 480 KiB for the guest's 240 MiB vmalloc area).
 
+With KASAN_VMALLOC, the shadow memory of the stacks has page tables of its
+own, which this patch does not share. None of the ogvm kernels use KASAN.
+
 --- a/arch/arm/mm/mmu.c
 +++ b/arch/arm/mm/mmu.c
 @@ -1450,6 +1450,21 @@
