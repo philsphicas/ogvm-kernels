@@ -1,0 +1,36 @@
+ogvm kernel: reuse the 8250 PCI BAR mapping on Linux 6.18
+
+exar_pci_probe() maps all of BAR 0 before setting up the UARTs. Mapping
+it again in serial8250_pci_setup_port() replaces the managed iomap table
+entry and trips a PCI warning for each port (48 on the CM8148).
+
+Upstream b7cefdb66338 passes the mapping in from the caller. Keep the
+6.18 helper API and use its existing table instead. Map the whole BAR
+only if its slot is empty, and check the mapping itself before adding
+the port offset: the table can exist even when pcim_iomap() fails.
+
+--- a/drivers/tty/serial/8250/8250_pcilib.c
++++ b/drivers/tty/serial/8250/8250_pcilib.c
+@@ -28,13 +28,20 @@
+ 		return -EINVAL;
+ 
+ 	if (pci_resource_flags(dev, bar) & IORESOURCE_MEM) {
+-		if (!pcim_iomap(dev, bar, 0) && !pcim_iomap_table(dev))
++		void __iomem * const *table = pcim_iomap_table(dev);
++		void __iomem *base;
++
++		if (!table)
++			return -ENOMEM;
++
++		base = table[bar] ?: pcim_iomap(dev, bar, 0);
++		if (!base)
+ 			return -ENOMEM;
+ 
+ 		port->port.iotype = UPIO_MEM;
+ 		port->port.iobase = 0;
+ 		port->port.mapbase = pci_resource_start(dev, bar) + offset;
+-		port->port.membase = pcim_iomap_table(dev)[bar] + offset;
++		port->port.membase = base + offset;
+ 		port->port.regshift = regshift;
+ 	} else if (IS_ENABLED(CONFIG_HAS_IOPORT)) {
+ 		port->port.iotype = UPIO_PORT;
