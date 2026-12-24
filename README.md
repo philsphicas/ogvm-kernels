@@ -11,6 +11,9 @@ configuration, plus the following changes:
 - the QEMU `virt` drivers are added;
 - `NR_CPUS=8`;
 - `ARM_PAN` is disabled;
+- virtual terminals (`VT`) are disabled;
+- the memory split is `VMSPLIT_2G_OPT` instead of `VMSPLIT_3G`, and `HIGHPTE`
+  is disabled;
 - the small patches in [`patches/`](patches) are applied.
 
 Everything else, including the stock initramfs and root filesystem, is the
@@ -125,13 +128,84 @@ and its data non-executable. With patch `0004`, the TLB flush for this reached
 only that CPU, and another one could use the old permissions until it switched
 to another process. The patch broadcasts this flush, which runs twice per boot.
 
-Each patch header explains why. `0004`, `0007` and `0009` to `0011` apply to
-both 6.6 and 6.18. Patches `0001`-`0003` and `0005` need variants:
-`of_device_make_bus_id` moved from `drivers/of/platform.c` to
+Patches `0012` to `0018` save work that is slow under emulation, such as TLB
+flushes, page faults and process starts. The figures given for them come from a
+CM8148-10G VM with firmware 26.11.1 and its 6.18.57 kernel.
+
+Patch `0012` adds the memory split `VMSPLIT_2G_OPT`, which puts the kernel at
+0x70000000 and keeps all RAM of a 2 GiB guest mapped. `scripts/build.sh` selects
+it and disables `HIGHPTE`. With the stock split only the first 768 MiB stay
+mapped. To copy or clear a page above that, or to use a page table there, the
+kernel makes a temporary mapping, which costs two TLB page flushes. Those were
+86-92% of all TLB page flushes while the VM ran `ogcli` commands and started
+programs. A guest can still have up to 3 GiB of RAM, the most that these kernels
+can address. The part above 2 GiB is then used through temporary mappings.
+
+The cost is address space: a process has 1,776 MiB instead of 3,056 MiB. The
+largest process seen on this VM reserves about 675 MiB. A process that needs
+2 GiB, for example in a customer's container, has room for it on the hardware
+but not on an ogvm VM.
+
+The split also changes limits that depend on how much memory stays mapped or on
+the address space of a process. The kernel slows down programs that write files
+faster than the disk can take the data. On the measured 2 GiB VM, its threshold
+for file data that is waiting to reach the disk (`nr_dirty_threshold`) rose from
+about 125 MiB to about 315 MiB. If a VM is killed instead of shut down, more file
+data that was not yet on the disk can therefore be lost. The highest value that
+`vm.mmap_rnd_bits` accepts is 15 instead of 16. Its default of 8 stays the same.
+
+Patch `0013` flushes the whole TLB when a range of kernel addresses is larger
+than 2 MiB. ARM otherwise flushes such a range page by page on every CPU. When a
+BPF program is freed, the range covers the program's pages in the direct map as
+well as its vmalloc address, so with `VMSPLIT_2G_OPT` it can span most of the
+2 GiB. One boot made six such calls of about 1.6 GiB each.
+
+Patch `0014` lets a forked child inherit the access flag of each page-table
+entry that `fork` copies on its own. 32-bit ARM Linux does not use a hardware
+access flag, so the next use of an entry that is marked old causes a page fault.
+Without this patch every copied entry is marked old, and the child takes such a
+fault when it first reads a page that its parent has just used. On 6.18, `fork`
+can also copy several entries in one batch. Those are still marked old, and in
+these kernels they can only belong to memory that a driver maps.
+
+Patch `0015` makes SquashFS keep 128 metadata blocks in memory instead of 8,
+which takes 1 MiB for the firmware's root file system. The VM used about 130
+different blocks while it started, so with room for only eight nearly every
+metadata read repeated an earlier one: 8,311 of 8,442 until the first SSH
+login.
+
+Patch `0016` creates no `uevent` files for drivers, buses and built-in modules,
+except for the modules `block`, `configfs` and `fuse`. On every boot the
+firmware runs `udevadm trigger`, which requests an event through each `uevent`
+file it finds. In a running VM it found 927 files without `0016` and `0017`, and
+455 with them. 389 of the 927 belonged to drivers, buses and built-in modules,
+and of their events, only those of the three kept modules change anything in
+firmware 26.08.2 and 26.11.1. Devices keep their files.
+
+Patch `0017` shows the prompt of `VT` without `EXPERT`, so that
+`scripts/build.sh` can disable virtual terminals. The VM has no display, but a
+running one had 86 devices that belong to them, and each of these had caused an
+event for udev since the start.
+
+The checks of the firmware's udev rules (`0016`) and of its use of virtual
+terminals (`0017`) covered firmware 26.08.2 and 26.11.1, but not 25.11.9
+(`6.6.84-og`) and 26.11.0 (`6.18.33-og`).
+
+Patch `0018` stops the kernel from starting modprobe once module loading is
+disabled, as it is on a CM8100 VM. The start would fail anyway, and the caller
+waits for it. The first boot asked for a module 14,662 times, nearly always for
+`eth0`: the firmware's UUID library looks up the MAC address of that interface
+for every UUID, and a CM8100 names its ports differently.
+
+Each patch header explains why. `0004`, `0007`, `0009` to `0013`, `0015` and
+`0017` apply to both 6.6 and 6.18. Patches `0001`-`0003` and `0005` need
+variants: `of_device_make_bus_id` moved from `drivers/of/platform.c` to
 `drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
 `virtio_blk.c` changed. Only the context lines differ; the added code is
-identical. Each series' variants apply unchanged, with fuzz 0, to every release
-of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
+identical. `0014`, `0016` and `0018` have variants because the code they change
+differs slightly between the two series. Each series' variants apply unchanged,
+with fuzz 0, to every release of that series here (6.6.84 and 6.6.142; 6.18.33
+and 6.18.57).
 
 ## Reproducible builds
 

@@ -1,0 +1,73 @@
+ogvm kernel: map all RAM of a 2 GiB guest directly
+
+With the 3G/1G split and a 240 MiB vmalloc area, the kernel maps only
+the first 768 MiB of RAM permanently. The other 1,280 MiB of a 2 GiB
+guest is high memory. To copy or clear a page there, or with HIGHPTE to
+use a page table, the kernel makes a temporary mapping and removes it
+again. Each of those two steps writes a PTE and flushes a page from the
+TLB, which is slow under emulation. On a CM8148 VM with 6.18.57 these
+flushes were 86-92% of all page flushes while running ogcli commands and
+starting programs.
+
+Add a split that puts the kernel at 0x70000000. The direct map then has
+room for exactly 2 GiB below the vmalloc area, so a 2 GiB guest has no
+high memory and never needs a temporary mapping. RAM above 2 GiB is still
+usable as high memory. x86 has a VMSPLIT_2G_OPT for the same purpose, and
+ARM already has VMSPLIT_3G_OPT for 1 GiB.
+
+Allow HIGHPTE to be turned off without EXPERT. The stock configuration
+does not set EXPERT, so olddefconfig would turn HIGHPTE back on. With it
+off, page tables stay in low memory on larger guests too. This hunk has no
+context lines, because the line after it differs between 6.6.84 and the
+other kernels.
+
+Freeing a BPF program flushes one kernel address range that includes the
+program's pages in the direct map. High memory has no such addresses, so
+this split makes the range much larger; patch 0013 limits the cost.
+
+The cost is user address space: 1,776 MiB per process instead of 3,056
+MiB. The largest process seen on the CM8148, dockerd, reserves about 675
+MiB. A process that needs 2 GiB of address space, for example in a
+customer container, has room for it on the hardware but not here. The
+upper limit of vm.mmap_rnd_bits falls from 16 to 15, as with the 2G/2G
+split; the default of 8 is unchanged.
+
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -332,6 +332,7 @@
+ 
+ config ARCH_MMAP_RND_BITS_MAX
+ 	default 14 if PAGE_OFFSET=0x40000000
++	default 15 if PAGE_OFFSET=0x70000000
+ 	default 15 if PAGE_OFFSET=0x80000000
+ 	default 16
+ 
+@@ -1023,6 +1024,9 @@
+ 		bool "3G/1G user/kernel split (for full 1G low memory)"
+ 	config VMSPLIT_2G
+ 		bool "2G/2G user/kernel split"
++	config VMSPLIT_2G_OPT
++		depends on !ARM_LPAE
++		bool "1.75G/2.25G user/kernel split (for full 2G low memory)"
+ 	config VMSPLIT_1G
+ 		bool "1G/3G user/kernel split"
+ endchoice
+@@ -1031,6 +1035,7 @@
+ 	hex
+ 	default PHYS_OFFSET if !MMU
+ 	default 0x40000000 if VMSPLIT_1G
++	default 0x70000000 if VMSPLIT_2G_OPT
+ 	default 0x80000000 if VMSPLIT_2G
+ 	default 0xB0000000 if VMSPLIT_3G_OPT
+ 	default 0xC0000000
+@@ -1039,6 +1044,7 @@
+ 	hex
+ 	depends on KASAN
+ 	default 0x1f000000 if PAGE_OFFSET=0x40000000
++	default 0x4f000000 if PAGE_OFFSET=0x70000000
+ 	default 0x5f000000 if PAGE_OFFSET=0x80000000
+ 	default 0x9f000000 if PAGE_OFFSET=0xC0000000
+ 	default 0x8f000000 if PAGE_OFFSET=0xB0000000
+@@ -1217 +1223 @@
+-	bool "Allocate 2nd-level pagetables from highmem" if EXPERT
++	bool "Allocate 2nd-level pagetables from highmem"
