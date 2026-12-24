@@ -93,12 +93,43 @@ keep the generic code. Only the two 6.18 configurations here have been checked,
 and neither enables any of those options. Read the patch header before building
 a different one with `scripts/local-build.sh`.
 
-Each patch header explains why. Patch `0004` applies to both 6.6 and 6.18.
-Patches `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved
-from `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code
-in `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ; the
-added code is identical. Each series' variants apply unchanged, with fuzz 0, to
-every release of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
+Patch `0009` closes a gap that patch `0004` opens. With IPIs, a TLB flush for a
+process reaches only the CPUs in that process's CPU mask, and a CPU could run a
+process without being in its mask. A process needs a fresh ASID, the number that
+marks its TLB entries, when its old one has gone to another process, and the CPU
+that assigns the fresh number clears the mask. If two threads of the process
+started on two CPUs at that moment, this could remove the other CPU from the
+mask. That CPU then got none of the process's flushes until its next context
+switch, and could go on using a page that had been unmapped, replaced or
+write-protected. The patch puts such a CPU back into the mask, and adds the
+ordering that this needs between the mask, the ASID and the page tables. The
+stock kernels are not affected, because their TLB maintenance is broadcast to
+every CPU.
+
+Patch `0010` removes a hang of the whole guest that patch `0004` made possible.
+`kmap()` lets the kernel reach a page of RAM that it doesn't map directly. Its
+table has 512 entries. When they are used up, it flushes the table from every
+CPU's TLB while it holds a lock, and ARM takes that lock with interrupts off. If
+another CPU was waiting for the lock at that moment, it could not answer the
+IPI, and the two CPUs waited for each other forever. The patch takes the lock
+with interrupts on, as Linux already does for ARMv6, where TLB flushes use IPIs
+as well. The 6.6 kernels use `kmap()` when a process reads the memory of another
+one through `/proc` or ptrace, for example its command line for `ps`. In the
+6.18 kernels only some drivers still use it.
+
+Patch `0011` completes the TLB flush that belongs to the kernel's protection of
+its own memory. At the end of booting, one CPU makes the kernel's code read-only
+and its data non-executable. With patch `0004`, the TLB flush for this reached
+only that CPU, and another one could use the old permissions until it switched
+to another process. The patch broadcasts this flush, which runs twice per boot.
+
+Each patch header explains why. `0004` and `0009` to `0011` apply to both 6.6
+and 6.18. Patches `0001`-`0003` and `0005` need variants:
+`of_device_make_bus_id` moved from `drivers/of/platform.c` to
+`drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
+`virtio_blk.c` changed. Only the context lines differ; the added code is
+identical. Each series' variants apply unchanged, with fuzz 0, to every release
+of that series here (6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
 
 ## Reproducible builds
 

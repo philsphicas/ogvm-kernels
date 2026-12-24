@@ -1,0 +1,39 @@
+ogvm kernel: take the kmap() lock with interrupts on
+
+kmap() keeps its mappings in a table of 512 entries. Each time it has gone
+through the whole table, it clears the unused entries and flushes them
+from the TLB, while it holds kmap_lock. ARM takes this lock with
+interrupts off, so that kmap_high_get() can look into the table from any
+context. kmap_local_page() does that for each highmem page.
+
+With patch 0004, the flush interrupts the other CPUs and waits until all
+of them have answered. A CPU that wants kmap_lock at that moment waits for
+it with interrupts off, so it never answers. Both CPUs then hang for good,
+without a message.
+
+The comment in highmem.h gives this as the reason not to use
+kmap_high_get() without broadcast TLB maintenance, and the header leaves
+it out for ARMv6. Patch 0004 puts every SMP kernel in the same position,
+so leave it out for all of them. The lock is then taken with interrupts
+on, and kmap_local_page() always makes its own mapping. On a Cortex-A15
+the existing mapping was only a shortcut, as the comment says for VIPT
+caches.
+
+6.6 calls kmap() when a process reads the memory of another one through
+/proc or ptrace, for example /proc/PID/cmdline. 6.18 uses
+kmap_local_page() there, and only some drivers in these kernels still call
+kmap(). A guest whose RAM is all mapped directly has no highmem pages and
+can't hang.
+
+--- a/arch/arm/include/asm/highmem.h
++++ b/arch/arm/include/asm/highmem.h
+@@ -31,7 +31,8 @@
+  * the IPI mechanism used by global TLB operations.
+  */
+ #define ARCH_NEEDS_KMAP_HIGH_GET
+-#if defined(CONFIG_SMP) && defined(CONFIG_CPU_TLB_V6)
++/* ogvm kernel: every SMP kernel flushes by IPI, see smp_plat.h. */
++#if defined(CONFIG_SMP)
+ #undef ARCH_NEEDS_KMAP_HIGH_GET
+ #if defined(CONFIG_HIGHMEM) && defined(CONFIG_CPU_CACHE_VIVT)
+ #error "The sum of features in your kernel config cannot be supported together"

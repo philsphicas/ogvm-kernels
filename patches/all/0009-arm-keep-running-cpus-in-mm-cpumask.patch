@@ -1,0 +1,123 @@
+ogvm kernel: keep every CPU in the mm_cpumask() of the process it runs
+
+With patch 0004, a TLB flush for a process goes to the CPUs in its
+mm_cpumask(). A CPU could be missing from that mask while it runs the
+process, and then got none of the flushes sent until its next context
+switch:
+
+  CPU A, switching to the process    CPU B, switching to the same process
+  switch_mm() sets A's bit
+                                     new_context() clears the mask
+                                     the new ASID is published
+                                     B's bit is set
+  check_and_switch_context() reads
+  the new ASID and takes the fast
+  path, which doesn't set A's bit
+
+This takes two threads of one process that start on both CPUs at the same
+moment, on the first switch to that process after the ASIDs have run out
+and started over, if its old number has gone to another process. CPU A can
+then go on using a page that has been unmapped, replaced or write-protected
+for fork(). Without patch 0004 the mask doesn't matter, because these CPUs
+broadcast TLB maintenance.
+
+On the fast path, check the bit after reading the ASID, and set it if it
+is gone. Publish a new ASID only after the mask has been cleared, so that
+a CPU which reads the new ASID also sees the cleared mask.
+
+Also order the page table update before the read of the mask when sending
+a flush. A CPU that is just switching to the process is then either in the
+mask or finds the updated page tables.
+
+--- a/arch/arm/kernel/smp_tlb.c
++++ b/arch/arm/kernel/smp_tlb.c
+@@ -184,10 +184,25 @@
+ 	broadcast_tlb_a15_erratum();
+ }
+ 
++/*
++ * Run a TLB flush on every CPU that may hold translations of this mm.
++ *
++ * The page table update must be visible to other CPUs before we read the
++ * mask. A CPU that is switching to this mm sets its bit in the mask before
++ * it walks the page tables. So either we see its bit and it gets the flush,
++ * or its walks find the updated page tables.
++ */
++static void flush_mm_cpus(struct mm_struct *mm, smp_call_func_t func,
++			  void *info)
++{
++	dsb(ish);
++	on_each_cpu_mask(mm_cpumask(mm), func, info, 1);
++}
++
+ void flush_tlb_mm(struct mm_struct *mm)
+ {
+ 	if (tlb_ops_need_broadcast())
+-		on_each_cpu_mask(mm_cpumask(mm), ipi_flush_tlb_mm, mm, 1);
++		flush_mm_cpus(mm, ipi_flush_tlb_mm, mm);
+ 	else
+ 		__flush_tlb_mm(mm);
+ 	broadcast_tlb_mm_a15_erratum(mm);
+@@ -199,8 +214,7 @@
+ 		struct tlb_args ta;
+ 		ta.ta_vma = vma;
+ 		ta.ta_start = uaddr;
+-		on_each_cpu_mask(mm_cpumask(vma->vm_mm), ipi_flush_tlb_page,
+-					&ta, 1);
++		flush_mm_cpus(vma->vm_mm, ipi_flush_tlb_page, &ta);
+ 	} else
+ 		__flush_tlb_page(vma, uaddr);
+ 	broadcast_tlb_mm_a15_erratum(vma->vm_mm);
+@@ -225,8 +239,7 @@
+ 		ta.ta_vma = vma;
+ 		ta.ta_start = start;
+ 		ta.ta_end = end;
+-		on_each_cpu_mask(mm_cpumask(vma->vm_mm), ipi_flush_tlb_range,
+-					&ta, 1);
++		flush_mm_cpus(vma->vm_mm, ipi_flush_tlb_range, &ta);
+ 	} else
+ 		local_flush_tlb_range(vma, start, end);
+ 	broadcast_tlb_mm_a15_erratum(vma->vm_mm);
+--- a/arch/arm/mm/context.c
++++ b/arch/arm/mm/context.c
+@@ -251,15 +251,38 @@
+ 
+ 	asid = atomic64_read(&mm->context.id);
+ 	if (!((asid ^ atomic64_read(&asid_generation)) >> ASID_BITS)
+-	    && atomic64_xchg(&per_cpu(active_asids, cpu), asid))
++	    && atomic64_xchg(&per_cpu(active_asids, cpu), asid)) {
++		/*
++		 * switch_mm() has set our bit in mm_cpumask(). If another CPU
++		 * gave this mm a new ASID after that, new_context() has
++		 * cleared the bit again. TLB flushes by IPI only go to the
++		 * CPUs in the mask, so put the bit back.
++		 *
++		 * new_context() clears the mask before the new ASID is
++		 * published, and the xchg above orders our read of the ASID
++		 * before the read of the mask. So if we took the new ASID, we
++		 * also see the cleared mask. It isn't cleared again while we
++		 * run this mm: our ASID is in active_asids now, a rollover
++		 * reserves it, and new_context() then keeps the mask.
++		 */
++		if (!cpumask_test_cpu(cpu, mm_cpumask(mm)))
++			cpumask_set_cpu(cpu, mm_cpumask(mm));
++
++		/*
++		 * The bit must be visible before we walk the page tables, see
++		 * flush_mm_cpus() in smp_tlb.c.
++		 */
++		dsb(ish);
+ 		goto switch_mm_fastpath;
++	}
+ 
+ 	raw_spin_lock_irqsave(&cpu_asid_lock, flags);
+ 	/* Check that our ASID belongs to the current generation. */
+ 	asid = atomic64_read(&mm->context.id);
+ 	if ((asid ^ atomic64_read(&asid_generation)) >> ASID_BITS) {
+ 		asid = new_context(mm, cpu);
+-		atomic64_set(&mm->context.id, asid);
++		/* Publish the ASID after new_context() has cleared the mask. */
++		atomic64_set_release(&mm->context.id, asid);
+ 	}
+ 
+ 	if (cpumask_test_and_clear_cpu(cpu, &tlb_flush_pending)) {

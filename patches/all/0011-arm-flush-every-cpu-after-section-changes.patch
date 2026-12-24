@@ -1,0 +1,27 @@
+ogvm kernel: flush every CPU after changing section permissions
+
+At the end of booting, the kernel makes its code and constant data
+read-only and everything but its code non-executable. One CPU changes the
+sections in its own page table and in those of all running processes,
+while the others wait in stop_machine(), and flushes each section with
+local_flush_tlb_kernel_range(). On ARMv7 SMP that flush used to reach
+every CPU. With patch 0004 it only reaches the CPU that runs it, so the
+others can go on using the old permissions until their next full TLB
+flush. In QEMU that is the next switch to another process, so the
+protection comes a little late there.
+
+Flush the TLB of every CPU once all sections are changed. The other CPUs
+wait with interrupts off and couldn't answer an IPI, so use a broadcast.
+It runs only twice per boot, so its cost in QEMU doesn't matter.
+
+--- a/arch/arm/mm/init.c
++++ b/arch/arm/mm/init.c
+@@ -398,6 +398,8 @@ static void update_sections_early(struct section_perm perms[], int n)
+ 	}
+ 	set_section_perms(perms, n, true, current->active_mm);
+ 	set_section_perms(perms, n, true, &init_mm);
++	/* ogvm kernel: the other CPUs can't take an IPI here, so broadcast. */
++	__flush_tlb_all();
+ }
+ 
+ static int __fix_kernmem_perms(void *unused)
