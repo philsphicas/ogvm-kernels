@@ -1,0 +1,30 @@
+ogvm kernel: tell QEMU when a CPU is only waiting
+
+Many loops in the kernel only wait, for example until another CPU has
+answered an IPI. Each time around, they call cpu_relax(). On ARMv7 that is
+normally just a compiler barrier, so to QEMU such a loop looks like work.
+
+That matters when the host has more to run than it has CPUs. Then the CPU
+that a loop waits for is often not running, and the loop uses up the time
+that the other CPU would need. The TLB flushes that patch 0004 sends to
+other CPUs wait like this.
+
+Use the YIELD instruction instead, as arm64 does. It changes nothing for
+the guest, but it lets QEMU give the host CPU to another thread when a wait
+takes long. QEMU needs a change for that. Unchanged, it ignores YIELD when
+several vCPUs have a thread each.
+
+This has no effect with ARM_ERRATA_754327, which keeps its own variant of
+cpu_relax(). None of the stock configurations sets it.
+
+--- a/arch/arm/include/asm/vdso/processor.h
++++ b/arch/arm/include/asm/vdso/processor.h
+@@ -13,6 +13,8 @@
+ 		smp_mb();					\
+ 		__asm__ __volatile__("nop; nop; nop; nop; nop; nop; nop; nop; nop; nop;");	\
+ 	} while (0)
++#elif __LINUX_ARM_ARCH__ >= 7
++#define cpu_relax()			__asm__ __volatile__("yield" : : : "memory")
+ #else
+ #define cpu_relax()			barrier()
+ #endif

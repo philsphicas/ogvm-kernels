@@ -197,9 +197,20 @@ waits for it. The first boot asked for a module 14,662 times, nearly always for
 `eth0`: the firmware's UUID library looks up the MAC address of that interface
 for every UUID, and a CM8100 names its ports differently.
 
-Each patch header explains why. `0004`, `0007`, `0009` to `0013`, `0015` and
-`0017` apply to both 6.6 and 6.18. Patches `0001`-`0003` and `0005` need
-variants: `of_device_make_bus_id` moved from `drivers/of/platform.c` to
+Patch `0019` makes `cpu_relax()` a YIELD instruction, as on arm64. The kernel
+calls it in loops that only wait, for example until another CPU has answered an
+IPI. In these kernels it was just a compiler barrier, so to QEMU such a loop
+looked like work. That matters when the host has more to run than it has CPUs.
+The CPU that is waited for is then often not running, and the loop uses up the
+time that the other CPU would need. The TLB flushes that patch `0004` sends to
+other CPUs wait like this. YIELD lets QEMU give the host CPU to another thread
+when a wait takes long. QEMU needs a change for that. Unchanged, it ignores
+YIELD when several virtual CPUs have a thread each, as in ogvm, and the patch
+makes no difference.
+
+Each patch header explains why. `0004`, `0007`, `0009` to `0013`, `0015`,
+`0017` and `0019` apply to both 6.6 and 6.18. Patches `0001`-`0003` and `0005`
+need variants: `of_device_make_bus_id` moved from `drivers/of/platform.c` to
 `drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
 `virtio_blk.c` changed. Only the context lines differ; the added code is
 identical. `0014`, `0016` and `0018` have variants because the code they change
