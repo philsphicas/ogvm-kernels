@@ -1,0 +1,41 @@
+ogvm kernel: flush the whole address space for large user ranges
+
+ARM flushes a range of user addresses page by page on every CPU that may
+hold entries for the process. This includes pages that were never mapped.
+Under QEMU, each of these flushes calls a helper.
+
+x86-64 programs running under qemu-user, especially those written in Go,
+unmap large ranges with few pages in them. One `docker --version` in an
+x86-64 container flushed 5.0 million pages. 99.8% of them were in just
+335 ranges of at least 2 MiB, averaging 58 MiB each.
+
+Above 2 MiB (512 pages), call flush_tlb_mm() instead. This is the limit
+that 0013 uses for kernel ranges, not a measured break-even point. With
+it, `docker version` took 6.4 s instead of 7.1 s with 6.18.57 and firmware
+26.11.1.
+
+On SMP, patches 0004 and 0009 send both flushes to the same CPUs and
+wait for them. A flush by ASID leaves global entries alone. In these
+kernels the ranges above the limit come from mmu_gather, which sets
+vma->vm_mm to the mm whose page tables it changed. ARM marks valid user
+entries non-global in set_ptes(). The global vectors page is outside
+these mappings. Kernel ranges still use flush_tlb_kernel_range().
+
+--- a/arch/arm/kernel/smp_tlb.c
++++ b/arch/arm/kernel/smp_tlb.c
+@@ -234,6 +234,15 @@
+ void flush_tlb_range(struct vm_area_struct *vma,
+                      unsigned long start, unsigned long end)
+ {
++	/*
++	 * A range takes one flush per page. Above 2 MiB (512 pages), flush
++	 * the whole address space instead.
++	 */
++	if (end - start > PMD_SIZE) {
++		flush_tlb_mm(vma->vm_mm);
++		return;
++	}
++
+ 	if (tlb_ops_need_broadcast()) {
+ 		struct tlb_args ta;
+ 		ta.ta_vma = vma;
