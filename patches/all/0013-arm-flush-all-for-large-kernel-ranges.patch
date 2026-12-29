@@ -3,10 +3,11 @@ ogvm kernel: flush the whole TLB for large kernel ranges
 ARM flushes a kernel range page by page on every CPU, whatever its size.
 When a BPF program is freed, vfree() flushes one range that covers both
 the program's pages in the direct map and the freed vmalloc addresses.
-With all RAM mapped directly, that range can span most of the direct map.
-One CM8148 boot with 6.18.57 and firmware 26.11.1 made six such calls of
-about 1.6 GiB each. Every call flushed about 411,000 pages one by one, on
-both CPUs and with interrupts off.
+With the stock 3G split, even the whole range from PAGE_OFFSET to
+VMALLOC_END is just under 1 GiB. With the former split, which mapped all
+RAM directly, one CM8148 boot with 6.18.57 and firmware 26.11.1 made six
+such calls of about 1.6 GiB each. Each call flushed about 411,000 pages
+one by one on both CPUs with interrupts off.
 
 Above 2 MiB (512 pages), call flush_tlb_all() instead. It covers every
 address that the range flush did, on the same CPUs, and also waits for

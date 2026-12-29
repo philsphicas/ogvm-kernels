@@ -12,9 +12,14 @@ configuration, plus the following changes:
 - `NR_CPUS=8`;
 - `ARM_PAN` is disabled;
 - virtual terminals (`VT`) are disabled;
-- the memory split is `VMSPLIT_2G_OPT` instead of `VMSPLIT_3G`, and `HIGHPTE`
-  is disabled;
+- `HIGHPTE` is disabled, keeping page tables in low memory;
 - the small patches in [`patches/`](patches) are applied.
+
+The kernel keeps the stock `VMSPLIT_3G` split. This gives each process
+3,056 MiB of address space, including the space a user-mode emulator needs
+for itself and the program it runs. Only the first 768 MiB of RAM stay
+mapped in the kernel, so copying or clearing a page above that requires
+a temporary mapping.
 
 The initramfs and the root filesystem come from the signed firmware.
 
@@ -128,37 +133,14 @@ and its data non-executable. With patch `0004`, the TLB flush for this reached
 only that CPU, and another one could use the old permissions until it switched
 to another process. The patch broadcasts this flush, which runs twice per boot.
 
-Patches `0012` to `0018` save work that is slow under emulation, such as TLB
+Patches `0013` to `0018` save work that is slow under emulation, such as TLB
 flushes, page faults and process starts. The figures given for them come from a
 CM8148-10G VM with firmware 26.11.1 and its 6.18.57 kernel.
 
-Patch `0012` adds the memory split `VMSPLIT_2G_OPT`, which puts the kernel at
-0x70000000 and keeps all RAM of a 2 GiB guest mapped. `scripts/build.sh` selects
-it and disables `HIGHPTE`. With the stock split only the first 768 MiB stay
-mapped. To copy or clear a page above that, or to use a page table there, the
-kernel makes a temporary mapping, which costs two TLB page flushes. Those were
-86-92% of all TLB page flushes while the VM ran `ogcli` commands and started
-programs. A guest can still have up to 3 GiB of RAM, the most that these kernels
-can address. The part above 2 GiB is then used through temporary mappings.
-
-The cost is address space: a process has 1,776 MiB instead of 3,056 MiB. The
-largest process seen on this VM reserves about 675 MiB. A process that needs
-2 GiB, for example in a customer's container, has room for it on the hardware
-but not on an ogvm VM.
-
-The split also changes limits that depend on how much memory stays mapped or on
-the address space of a process. The kernel slows down programs that write files
-faster than the disk can take the data. On the measured 2 GiB VM, its threshold
-for file data that is waiting to reach the disk (`nr_dirty_threshold`) rose from
-about 125 MiB to about 315 MiB. If a VM is killed instead of shut down, more file
-data that was not yet on the disk can therefore be lost. The highest value that
-`vm.mmap_rnd_bits` accepts is 15 instead of 16. Its default of 8 stays the same.
-
 Patch `0013` flushes the whole TLB when a range of kernel addresses is larger
 than 2 MiB. ARM otherwise flushes such a range page by page on every CPU. When a
-BPF program is freed, the range covers the program's pages in the direct map as
-well as its vmalloc address, so with `VMSPLIT_2G_OPT` it can span most of the
-2 GiB. One boot made six such calls of about 1.6 GiB each.
+BPF program is freed, the range can span both the program's pages in the
+direct map and its vmalloc address.
 
 Patch `0014` lets a forked child inherit the access flag of each page-table
 entry that `fork` copies on its own. 32-bit ARM Linux does not use a hardware
@@ -208,15 +190,19 @@ when a wait takes long. QEMU needs a change for that. Unchanged, it ignores
 YIELD when several virtual CPUs have a thread each, as in ogvm, and the patch
 makes no difference.
 
-Each patch header explains why. `0004`, `0007`, `0009` to `0013`, `0015`,
-`0017` and `0019` apply to both 6.6 and 6.18. Patches `0001`-`0003` and `0005`
-need variants: `of_device_make_bus_id` moved from `drivers/of/platform.c` to
-`drivers/of/device.c`, and the surrounding code in `virtio_net.c` and
-`virtio_blk.c` changed. Only the context lines differ; the added code is
-identical. `0014`, `0016` and `0018` have variants because the code they change
-differs slightly between the two series. Each series' variants apply unchanged,
-with fuzz 0, to every release of that series here (6.6.84 and 6.6.142; 6.18.33
-and 6.18.57).
+Patch `0020` shows the prompt of `HIGHPTE` without `EXPERT`, so that
+`scripts/build.sh` can keep second-level page tables in low memory. This
+avoids temporary mappings and TLB flushes when the kernel uses a page table.
+
+Each patch header explains why. `0004`, `0007`, `0009` to `0011`, `0013`,
+`0015`, `0017`, `0019` and `0020` apply to both 6.6 and 6.18. Patches
+`0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved from
+`drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code in
+`virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ;
+the added code is identical. `0014`, `0016` and `0018` have variants because
+the code they change differs slightly between the two series. Each series'
+variants apply unchanged, with fuzz 0, to every release of that series here
+(6.6.84 and 6.6.142; 6.18.33 and 6.18.57).
 
 ## Reproducible builds
 
