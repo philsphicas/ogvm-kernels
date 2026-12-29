@@ -1,0 +1,16 @@
+ogvm kernel: let the configuration keep page tables in low memory
+
+The stock configurations enable HIGHMEM but not EXPERT. Without the
+prompt, olddefconfig turns HIGHPTE back on. Show the prompt so that
+scripts/build.sh can turn it off without changing other EXPERT options.
+
+With HIGHPTE off the kernel can access second-level page tables without
+temporary mappings and their TLB flushes. This leaves the stock user
+address space intact. The following line differs between supported
+kernels, so match the prompt alone.
+
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -1217 +1217 @@ config HIGHPTE
+-	bool "Allocate 2nd-level pagetables from highmem" if EXPERT
++	bool "Allocate 2nd-level pagetables from highmem"
