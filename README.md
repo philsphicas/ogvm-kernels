@@ -194,8 +194,14 @@ Patch `0020` shows the prompt of `HIGHPTE` without `EXPERT`, so that
 `scripts/build.sh` can keep second-level page tables in low memory. This
 avoids temporary mappings and TLB flushes when the kernel uses a page table.
 
+Patch `0021` flushes all TLB entries for a process when a range of user
+addresses is larger than 2 MiB. Programs in x86-64 containers run under
+`qemu-user` and often unmap large ranges with few pages in them. Without
+this patch, one `docker --version` flushed 5.0 million pages one by one,
+99.8% of them in just 335 ranges of at least 2 MiB.
+
 Each patch header explains why. `0004`, `0007`, `0009` to `0011`, `0013`,
-`0015`, `0017`, `0019` and `0020` apply to both 6.6 and 6.18. Patches
+`0015`, `0017` and `0019` to `0021` apply to both 6.6 and 6.18. Patches
 `0001`-`0003` and `0005` need variants: `of_device_make_bus_id` moved from
 `drivers/of/platform.c` to `drivers/of/device.c`, and the surrounding code in
 `virtio_net.c` and `virtio_blk.c` changed. Only the context lines differ;
